@@ -21,9 +21,19 @@ A standalone companion tool for **Sword Art Offline** (NeoForge 26.2) that adds 
 
 ## How to Use
 
+### Windows
 1. Extract the ZIP folder and launch **Sword Art Offline**.
-2. Open **`SAO-QoL-Tool.jar`** (or double-click **`Inject-SAO-QoL-Tool.bat`** on Windows).
+2. Double-click **`SAO-QoL-Tool.jar`** or **`Inject-SAO-QoL-Tool.bat`**.
 3. On the **Home** tab, select your Minecraft process and click **Inject**.
+4. Click **Uninject** (or close the tool) anytime to cleanly remove all hooks.
+
+### macOS & Linux
+1. Launch **Sword Art Offline**.
+2. Open a terminal in the folder containing `SAO-QoL-Tool.jar` and run with **Java 25 JDK**:
+   ```bash
+   java -jar SAO-QoL-Tool.jar
+   ```
+3. On the **Home** tab, select your Minecraft process and click **Inject** (if your process isn't listed automatically, pass its PID directly: `java -jar SAO-QoL-Tool.jar <pid>`).
 4. Click **Uninject** (or close the tool) anytime to cleanly remove all hooks.
 
 ## Links
