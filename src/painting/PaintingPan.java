@@ -1,10 +1,10 @@
-package paintzoom;
+package painting;
 
 /**
  * Bootstrap-loaded zoom + right-click drag pan state for the SAO painting screen.
  * MUST ONLY depend on java.base classes so NeoForge's ModuleClassLoader can invoke it safely.
  */
-public final class PaintZoomPan {
+public final class PaintingPan {
 
     public static final float DEFAULT_FOV = 32.0f;
     public static final float MIN_FOV = 4.0f;
@@ -24,7 +24,7 @@ public final class PaintZoomPan {
     private static volatile double lastX = 0.0;
     private static volatile double lastY = 0.0;
 
-    private PaintZoomPan() {}
+    private PaintingPan() {}
 
     public static void reset() {
         focusU = 0.5;
@@ -44,11 +44,24 @@ public final class PaintZoomPan {
     }
 
     public static float onZoomStep(float oldFov, int delta) {
+        if ("false".equals(System.getProperty("sao.qol.active"))
+                || "false".equals(System.getProperty("sao.qol.paintZoom"))) {
+            return DEFAULT_FOV;
+        }
         if (delta == 0) {
             return oldFov;
         }
+        double zoomSensMult = 0.80;
+        try {
+            String rawSens = System.getProperty("sao.qol.paintZoomSens");
+            if (rawSens != null && !rawSens.isEmpty()) {
+                zoomSensMult = clamp(Integer.parseInt(rawSens) / 100.0, 0.10, 3.0);
+            }
+        } catch (Throwable ignored) {
+        }
+        double stepFactor = Math.pow(ZOOM_STEP, zoomSensMult);
         double oldTan = Math.tan(Math.toRadians(oldFov * 0.5));
-        double newTan = delta > 0 ? oldTan / ZOOM_STEP : oldTan * ZOOM_STEP;
+        double newTan = delta > 0 ? (oldTan / stepFactor) : (oldTan * stepFactor);
         float newFov = (float) Math.toDegrees(2.0 * Math.atan(newTan));
         if (newFov < MIN_FOV) {
             newFov = MIN_FOV;
@@ -75,14 +88,25 @@ public final class PaintZoomPan {
     }
 
     public static double computeLocalX(float frameWidth) {
+        if ("false".equals(System.getProperty("sao.qol.active"))) {
+            return 8.0;
+        }
         return 8.0 + (0.5 - focusU) * frameWidth;
     }
 
     public static double computeLocalY(float frameHeight) {
+        if ("false".equals(System.getProperty("sao.qol.active"))) {
+            return 20.0;
+        }
         return 20.0 + (0.5 - focusV) * frameHeight;
     }
 
     public static void onRightPress(double mouseX, double mouseY) {
+        if ("false".equals(System.getProperty("sao.qol.active"))) {
+            rightDown = false;
+            rightDragged = false;
+            return;
+        }
         rightDown = true;
         rightDragged = false;
         pressX = mouseX;
@@ -92,6 +116,11 @@ public final class PaintZoomPan {
     }
 
     public static void onRightDrag(double mouseX, double mouseY, double spanX, double spanY) {
+        if ("false".equals(System.getProperty("sao.qol.active"))) {
+            rightDown = false;
+            rightDragged = false;
+            return;
+        }
         if (!rightDown) {
             onRightPress(mouseX, mouseY);
             return;
@@ -104,18 +133,38 @@ public final class PaintZoomPan {
         if (!rightDragged && Math.hypot(mouseX - pressX, mouseY - pressY) >= 2.5) {
             rightDragged = true;
         }
+        if ("false".equals(System.getProperty("sao.qol.paintPan"))) {
+            return;
+        }
+        double dragSensMult = 1.0;
+        try {
+            String rawSens = System.getProperty("sao.qol.paintDragSens");
+            if (rawSens != null && !rawSens.isEmpty()) {
+                dragSensMult = clamp(Integer.parseInt(rawSens) / 100.0, 0.05, 3.0);
+            }
+        } catch (Throwable ignored) {
+        }
         if (Math.abs(spanX) > 1.0) {
-            focusU = clamp(focusU - dx / spanX, 0.0, 1.0);
+            focusU = clamp(focusU - (dx * dragSensMult) / spanX, 0.0, 1.0);
         }
         if (Math.abs(spanY) > 1.0) {
-            focusV = clamp(focusV - dy / spanY, 0.0, 1.0);
+            focusV = clamp(focusV - (dy * dragSensMult) / spanY, 0.0, 1.0);
         }
     }
 
     public static boolean consumeQuickRightClick() {
+        if ("false".equals(System.getProperty("sao.qol.active"))
+                || "false".equals(System.getProperty("sao.qol.paintEyedropper"))) {
+            rightDown = false;
+            rightDragged = false;
+            return false;
+        }
         boolean quick = rightDown && !rightDragged;
         rightDown = false;
         rightDragged = false;
+        if ("false".equals(System.getProperty("sao.qol.paintEyedropper"))) {
+            return false;
+        }
         return quick;
     }
 

@@ -1,6 +1,8 @@
-package paintzoom;
+package app;
 
 import javax.swing.JOptionPane;
+import javax.swing.UIManager;
+import java.awt.Color;
 import java.awt.GraphicsEnvironment;
 import java.io.BufferedReader;
 import java.io.File;
@@ -15,7 +17,7 @@ import java.util.Properties;
 import java.util.Set;
 
 /**
- * Java 8-compatible entry point for PaintingZoom.
+ * Java 8-compatible entry point for SAO Quality of Life Tool.
  * Avoids cryptic "A Java Exception has occurred" crashes when double-clicked under Java 8/17/21 or JREs:
  * automatically locates and re-launches with a Java 25+ JDK when needed, or displays a clear dialog.
  */
@@ -26,7 +28,7 @@ public final class Launcher {
     public static void main(String[] args) throws Exception {
         boolean isCli = args != null && args.length > 0 && "--cli".equals(args[0]);
         if (isRuntimeCompatible()) {
-            Class<?> mainClass = Class.forName("paintzoom.Main");
+            Class<?> mainClass = Class.forName("app.Main");
             Method m = mainClass.getMethod("main", String[].class);
             m.invoke(null, (Object) args);
             return;
@@ -59,19 +61,31 @@ public final class Launcher {
 
         int feat = parseFeatureVersion(System.getProperty("java.specification.version", "0"));
         boolean hasAttach = hasAttachClass();
-        String msg = "PaintingZoom requires a Java 25 JDK (with jdk.attach) to attach to Minecraft.\n\n"
+        String msg = "SAO Quality of Life Tool requires a Java 25 JDK (with jdk.attach) to attach to Minecraft.\n\n"
                 + "Current Java runtime: " + System.getProperty("java.version", "unknown")
                 + " (feature " + feat + ", attach " + (hasAttach ? "present" : "missing") + ")\n"
                 + "Java path: " + System.getProperty("java.home", "unknown") + "\n\n"
                 + "Fix:\n"
-                + "1. Make sure you extracted the entire ZIP before running PaintingZoom.\n"
+                + "1. Make sure you extracted the entire ZIP before running SAO Quality of Life Tool.\n"
                 + "2. Install Eclipse Temurin / Oracle Java 25 JDK (not JRE-only) from:\n"
                 + "   https://adoptium.net/";
         if (isCli || GraphicsEnvironment.isHeadless()) {
             System.err.println(msg);
             System.exit(1);
         } else {
-            JOptionPane.showMessageDialog(null, msg, "PaintingZoom — Java 25 JDK Required", JOptionPane.ERROR_MESSAGE);
+            Color deepNavy = new Color(0x07, 0x15, 0x22);
+            Color panelBlue = new Color(0x10, 0x2C, 0x40);
+            Color holoCyan = new Color(0x36, 0xCF, 0xFF);
+            Color lightCyan = new Color(0x8C, 0xEB, 0xFF);
+            Color iceWhite = new Color(0xE5, 0xF8, 0xFF);
+            UIManager.put("Panel.background", deepNavy);
+            UIManager.put("OptionPane.background", deepNavy);
+            UIManager.put("OptionPane.messageForeground", iceWhite);
+            UIManager.put("Button.background", panelBlue);
+            UIManager.put("Button.foreground", iceWhite);
+            UIManager.put("Button.select", lightCyan);
+            UIManager.put("Button.focus", holoCyan);
+            JOptionPane.showMessageDialog(null, msg, "SAO Quality of Life Tool — Java 25 JDK Required", JOptionPane.ERROR_MESSAGE);
             System.exit(1);
         }
     }

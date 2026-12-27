@@ -1,4 +1,4 @@
-package paintzoom;
+package core;
 
 import java.io.File;
 import java.io.InputStream;
@@ -16,16 +16,16 @@ import java.util.jar.JarOutputStream;
 /**
  * Thin, stable Java agent shim.
  * Loads Hook, Overlay, and Pan into the bootstrap classloader once, and loads
- * PaintZoomCore plus PaintZoomMapper in a child-first URLClassLoader so a rebuilt JAR
+ * QoLCore plus Mapper in a child-first URLClassLoader so a rebuilt JAR
  * can be hot-reloaded or cleanly uninjected without restarting Minecraft.
  */
-public final class PaintZoomAgent {
+public final class QoLAgent {
 
     private static volatile boolean hookBootstrapped = false;
     private static volatile URLClassLoader activeLoader = null;
     private static volatile Object activeCore = null;
 
-    private PaintZoomAgent() {}
+    private QoLAgent() {}
 
     public static synchronized void agentmain(String agentArgs, Instrumentation inst) throws Exception {
         try {
@@ -52,13 +52,23 @@ public final class PaintZoomAgent {
 
             ChildFirstLoader loader = new ChildFirstLoader(
                     new URL[] { coreJar.toURI().toURL() },
-                    PaintZoomAgent.class.getClassLoader());
-            Class<?> coreClass = Class.forName("paintzoom.PaintZoomCore", true, loader);
+                    QoLAgent.class.getClassLoader());
+            Class<?> coreClass = Class.forName("core.QoLCore", true, loader);
             Object core = coreClass.getDeclaredConstructor().newInstance();
-            coreClass.getMethod("install", Instrumentation.class).invoke(core, inst);
-
+            if (coreJar.getName().contains("-uninject-")) {
+                try {
+                    coreClass.getMethod("install", Instrumentation.class).invoke(core, inst);
+                } finally {
+                    try {
+                        loader.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+                return;
+            }
             activeLoader = loader;
             activeCore = core;
+            coreClass.getMethod("install", Instrumentation.class).invoke(core, inst);
         } catch (Throwable t) {
             logError("agentmain failed", t);
             throw t;
@@ -87,30 +97,40 @@ public final class PaintZoomAgent {
     }
 
     static void logError(String msg, Throwable t) {
-        System.err.println("[PaintingZoom] " + msg + ": " + t);
+        System.err.println("[SAO-QoL-Tool] " + msg + ": " + t);
         t.printStackTrace(System.err);
         try {
             StringWriter sw = new StringWriter();
             sw.append(msg).append('\n');
             t.printStackTrace(new PrintWriter(sw));
-            Files.writeString(Path.of(System.getProperty("java.io.tmpdir"), "paintzoom-agent.log"), sw.toString());
+            Files.writeString(Path.of(System.getProperty("java.io.tmpdir"), "Painting-agent.log"), sw.toString());
         } catch (Exception ignored) {
         }
     }
 
     private static File createBootstrapHookJar() throws Exception {
-        Path tempHookJar = Files.createTempFile("paintzoom-hook-", ".jar");
+        Path tempHookJar = Files.createTempFile("Painting-hook-", ".jar");
         tempHookJar.toFile().deleteOnExit();
         try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(tempHookJar))) {
-            writeResourceToJar(jos, "paintzoom/PaintZoomHook.class");
-            writeResourceToJar(jos, "paintzoom/PaintZoomOverlay.class");
-            writeResourceToJar(jos, "paintzoom/PaintZoomPan.class");
+            writeResourceToJar(jos, "painting/PaintingHook.class");
+            writeResourceToJar(jos, "painting/PaintingOverlay.class");
+            writeResourceToJar(jos, "painting/PaintingPan.class");
+            writeResourceToJar(jos, "blacksmithing/BlacksmithHook.class");
+            writeResourceToJar(jos, "blacksmithing/BlacksmithOverlay.class");
+            writeResourceToJar(jos, "blacksmithing/BlacksmithOverlay$BlueprintGrid.class");
+            writeResourceToJar(jos, "blacksmithing/BlacksmithOverlay$StepBuilder.class");
+            writeResourceToJar(jos, "blacksmithing/BlacksmithOverlay$UiBlueprintSummary.class");
+            writeResourceToJar(jos, "blacksmithing/BlacksmithOverlay$UiStepInfo.class");
+            writeResourceToJar(jos, "blacksmithing/BlacksmithQuad.class");
+            writeResourceToJar(jos, "blacksmithing/AnvilInspectHook.class");
+            writeResourceToJar(jos, "misc/MenuInspectExtents.class");
+            writeResourceToJar(jos, "misc/MenuInspectHook.class");
         }
         return tempHookJar.toFile();
     }
 
     private static void writeResourceToJar(JarOutputStream jos, String entryPath) throws Exception {
-        try (InputStream is = PaintZoomAgent.class.getResourceAsStream("/" + entryPath)) {
+        try (InputStream is = QoLAgent.class.getResourceAsStream("/" + entryPath)) {
             if (is == null) {
                 throw new IllegalStateException("Missing /" + entryPath + " resource");
             }
@@ -136,8 +156,9 @@ public final class PaintZoomAgent {
                     }
                     return loaded;
                 }
-                if (name.startsWith("paintzoom.PaintZoomCore")
-                        || name.startsWith("paintzoom.PaintZoomMapper")) {
+                if (name.startsWith("core.QoLCore")
+                        || name.startsWith("core.CoreEngine")
+                        || name.startsWith("mapper.")) {
                     try {
                         Class<?> c = findClass(name);
                         if (resolve) {
