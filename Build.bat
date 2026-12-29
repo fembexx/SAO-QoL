@@ -11,7 +11,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-javac -encoding UTF-8 --release 25 -d "build\classes" ^
+javac -encoding UTF-8 --release 25 --add-modules jdk.attach,jdk.httpserver -d "build\classes" ^
   "src\painting\PaintingHook.java" ^
   "src\painting\PaintingOverlay.java" ^
   "src\painting\PaintingPan.java" ^

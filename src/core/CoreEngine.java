@@ -3539,10 +3539,7 @@ public final class CoreEngine {
                     inlays[idx] = 0;
                     continue;
                 }
-                boolean welded = !inBase && mWelded;
-                if (!inBase && !welded) {
-                    continue;
-                }
+                boolean welded = !inBase;
 
                 int markOrd = welded ? 8 : 0;
                 int temperBits = mTemper > 0 ? Math.max(1, Math.min(7, mTemper)) : 0;

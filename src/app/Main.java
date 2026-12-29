@@ -3,6 +3,8 @@ package app;
 import blacksmithing.BlacksmithOverlay;
 import ui.SaoUi;
 
+import com.sun.net.httpserver.Headers;
+import com.sun.net.httpserver.HttpServer;
 import com.sun.tools.attach.VirtualMachine;
 import com.sun.tools.attach.VirtualMachineDescriptor;
 
@@ -60,6 +62,7 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.InputStreamReader;
 import javax.imageio.ImageIO;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -83,11 +86,13 @@ import java.util.regex.Pattern;
 
 public final class Main {
 
+    private static volatile HttpServer bladeBridgeServer = null;
+
     private static Preferences userPrefs() {
         return Preferences.userRoot().node("/painting");
     }
 
-    private static final String APP_VERSION = "0.6.0";
+    private static final String APP_VERSION = "0.6.1";
     private static final String GITHUB_REPO_DISPLAY = "github.com/fembexx/SAO-QoL";
     private static final String GITHUB_REPO_URL = "https://github.com/fembexx/SAO-QoL";
     private static final String PAINTING_SITE_DISPLAY = "sao.trashwiki.com/painting/";
@@ -1273,11 +1278,21 @@ public final class Main {
         miscPreviewRecipeLabel.setFont(SaoUi.FONT_HINT);
         miscPreviewRecipeLabel.setAlignmentX(0f);
 
+        boolean initialWikiBridge = userPrefs().getBoolean("wikiBladeBridgeEnabled", false);
+        SaoUi.SaoSwitch miscWikiBridgeCheck = new SaoUi.SaoSwitch("Wiki Open In-Game", initialWikiBridge, themeRef);
+        miscWikiBridgeCheck.setToolTipText("Allow sao.trashwiki.com Blade Designer's Open In-Game button to load and preview weapons here (off by default)");
+        JPanel miscWikiBridgeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        miscWikiBridgeRow.setOpaque(false);
+        miscWikiBridgeRow.setAlignmentX(0f);
+        miscWikiBridgeRow.add(miscWikiBridgeCheck);
+
         miscPreviewCard.add(miscPreviewTopRow);
         miscPreviewCard.add(Box.createVerticalStrut(7));
         miscPreviewCard.add(miscJsonBox);
         miscPreviewCard.add(Box.createVerticalStrut(5));
         miscPreviewCard.add(miscPreviewRecipeLabel);
+        miscPreviewCard.add(Box.createVerticalStrut(6));
+        miscPreviewCard.add(miscWikiBridgeRow);
 
         miscTab.add(miscCard, BorderLayout.NORTH);
         miscTab.add(miscPreviewCard, BorderLayout.CENTER);
@@ -1550,73 +1565,78 @@ public final class Main {
         bsPrevStepBtn.addActionListener(e -> stepSoloBs.accept(-1));
         bsNextStepBtn.addActionListener(e -> stepSoloBs.accept(1));
 
+        java.util.function.Function<String, Boolean> applyBladeOverlayJson = (rawJson) -> {
+            String textJson = rawJson != null ? rawJson.trim() : "";
+            BlacksmithOverlay.UiBlueprintSummary summary = BlacksmithOverlay.extractUiBlueprint(textJson);
+            if (summary == null || summary.steps.isEmpty()) {
+                SwingUtilities.invokeLater(() -> {
+                    bsOverlayBadge.setStatus("Invalid Blade Designer JSON", "danger");
+                });
+                return false;
+            }
+            List<ColorEntry> extracted = new ArrayList<>(summary.steps.size());
+            for (BlacksmithOverlay.UiStepInfo st : summary.steps) {
+                String hex6 = String.format("%06x", st.rgb & 0x00FFFFFF);
+                extracted.add(new ColorEntry(
+                        st.rgb,
+                        st.label,
+                        hex6,
+                        st.key,
+                        st.count,
+                        st.defaultSelected));
+            }
+            String initialFilter = buildFilterSpec(extracted.size(), extracted::get);
+            int opacityNow = bsOpacitySlider.getValue();
+
+            writeFileAtomic(BlacksmithOverlay.OVERLAY_TMP_FILE, BlacksmithOverlay.OVERLAY_FILE, textJson);
+            hasBsOverlay = true;
+            lastBsProgressMtime[0] = -1L;
+            scheduleBsConfigWrite(
+                    true,
+                    opacityNow,
+                    initialFilter,
+                    bsToolCheckBox.isSelected());
+
+            SwingUtilities.invokeLater(() -> {
+                bsShowOverlayCheck.setSelected(true);
+                bsSearchField.setText("");
+                allBsStepEntries.clear();
+                allBsStepEntries.addAll(extracted);
+                int initTotal = 0;
+                boolean hasFin = extracted.size() > 1
+                        || (extracted.size() == 1 && !"SHAPE".equals(extracted.get(0).filterKey));
+                for (ColorEntry entry : extracted) {
+                    if (!hasFin || !"SHAPE".equals(entry.filterKey)) {
+                        initTotal += entry.count;
+                    }
+                }
+                bsRecipeInfoLabel.setText(summary.recipeLine);
+                bsRecipeInfoLabel.setVisible(true);
+                bsProgressStatsLabel.setText("Left: " + initTotal + " / " + initTotal + " px  (0 done)");
+                rebuildBsFilteredModel.run();
+                syncBsStepSummaryAndConfig.run();
+                bsOverlayBadge.setStatus(
+                        summary.templateDisplay + " (" + summary.rows + "×" + summary.cols + ")",
+                        "ok");
+            });
+            return true;
+        };
+
         bsPasteBtn.addActionListener(e -> {
             bsPasteBtn.setEnabled(false);
             bsOverlayBadge.setStatus("Reading clipboard...", "warn");
-            int opacityNow = bsOpacitySlider.getValue();
 
             new Thread(() -> {
                 try {
                     Object clip = Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
                     String textJson = clip != null ? clip.toString().trim() : "";
-                    BlacksmithOverlay.UiBlueprintSummary summary = BlacksmithOverlay.extractUiBlueprint(textJson);
-                    if (summary == null || summary.steps.isEmpty()) {
-                        SwingUtilities.invokeLater(() -> {
-                            bsOverlayBadge.setStatus("Invalid Blade Designer JSON", "danger");
-                            bsPasteBtn.setEnabled(true);
-                        });
-                        return;
-                    }
-                    List<ColorEntry> extracted = new ArrayList<>(summary.steps.size());
-                    for (BlacksmithOverlay.UiStepInfo st : summary.steps) {
-                        String hex6 = String.format("%06x", st.rgb & 0x00FFFFFF);
-                        extracted.add(new ColorEntry(
-                                st.rgb,
-                                st.label,
-                                hex6,
-                                st.key,
-                                st.count,
-                                st.defaultSelected));
-                    }
-                    String initialFilter = buildFilterSpec(extracted.size(), extracted::get);
-
-                    writeFileAtomic(BlacksmithOverlay.OVERLAY_TMP_FILE, BlacksmithOverlay.OVERLAY_FILE, textJson);
-                    hasBsOverlay = true;
-                    lastBsProgressMtime[0] = -1L;
-                    scheduleBsConfigWrite(
-                            true,
-                            opacityNow,
-                            initialFilter,
-                            bsToolCheckBox.isSelected());
-
-                    SwingUtilities.invokeLater(() -> {
-                        bsShowOverlayCheck.setSelected(true);
-                        bsSearchField.setText("");
-                        allBsStepEntries.clear();
-                        allBsStepEntries.addAll(extracted);
-                        int initTotal = 0;
-                        boolean hasFin = extracted.size() > 1
-                                || (extracted.size() == 1 && !"SHAPE".equals(extracted.get(0).filterKey));
-                        for (ColorEntry entry : extracted) {
-                            if (!hasFin || !"SHAPE".equals(entry.filterKey)) {
-                                initTotal += entry.count;
-                            }
-                        }
-                        bsRecipeInfoLabel.setText(summary.recipeLine);
-                        bsRecipeInfoLabel.setVisible(true);
-                        bsProgressStatsLabel.setText("Left: " + initTotal + " / " + initTotal + " px  (0 done)");
-                        rebuildBsFilteredModel.run();
-                        syncBsStepSummaryAndConfig.run();
-                        bsOverlayBadge.setStatus(
-                                summary.templateDisplay + " (" + summary.rows + "×" + summary.cols + ")",
-                                "ok");
-                        bsPasteBtn.setEnabled(true);
-                    });
+                    applyBladeOverlayJson.apply(textJson);
                 } catch (Exception ex) {
                     SwingUtilities.invokeLater(() -> {
                         bsOverlayBadge.setStatus("Clipboard read failed", "danger");
-                        bsPasteBtn.setEnabled(true);
                     });
+                } finally {
+                    SwingUtilities.invokeLater(() -> bsPasteBtn.setEnabled(true));
                 }
             }, "Blacksmith-Paste").start();
         });
@@ -2350,7 +2370,20 @@ public final class Main {
             }
         });
 
+        miscWikiBridgeCheck.addActionListener(e -> {
+            boolean enabled = miscWikiBridgeCheck.isSelected();
+            userPrefs().putBoolean("wikiBladeBridgeEnabled", enabled);
+            if (enabled) {
+                startBladeBridgeServer(applyMiscJsonRef, tabMiscBtn, miscShowWeaponBtn);
+            } else {
+                stopBladeBridgeServer();
+            }
+        });
+
         frame.setVisible(true);
+        if (miscWikiBridgeCheck.isSelected()) {
+            startBladeBridgeServer(applyMiscJsonRef, tabMiscBtn, miscShowWeaponBtn);
+        }
         fetchDiscordInviteAsync(discordCard);
         checkForUpdatesAsync(frame, updateBannerBtn);
         setInjectStatus.accept("Scanning processes...", "muted");
@@ -2373,6 +2406,100 @@ public final class Main {
                         "muted");
             });
         }, "Painting-Init").start();
+    }
+
+    private static synchronized void stopBladeBridgeServer() {
+        HttpServer srv = bladeBridgeServer;
+        bladeBridgeServer = null;
+        if (srv != null) {
+            try {
+                srv.stop(0);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static synchronized void startBladeBridgeServer(
+            java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<String>> applyMiscJsonRef,
+            SaoUi.SaoTabButton tabMiscBtn,
+            SaoUi.SaoButton miscShowWeaponBtn) {
+        if (bladeBridgeServer != null) {
+            return;
+        }
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 27419), 0);
+            server.createContext("/open-blade", exchange -> {
+                try {
+                    Headers h = exchange.getResponseHeaders();
+                    h.set("Access-Control-Allow-Origin", "*");
+                    h.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+                    h.set("Access-Control-Allow-Headers", "Content-Type");
+                    h.set("Access-Control-Allow-Private-Network", "true");
+
+                    String method = exchange.getRequestMethod();
+                    if ("OPTIONS".equalsIgnoreCase(method)) {
+                        exchange.sendResponseHeaders(204, -1);
+                        return;
+                    }
+                    if (!"POST".equalsIgnoreCase(method)) {
+                        byte[] resp = "{\"error\":\"Method not allowed\"}".getBytes(StandardCharsets.UTF_8);
+                        h.set("Content-Type", "application/json");
+                        exchange.sendResponseHeaders(405, resp.length);
+                        exchange.getResponseBody().write(resp);
+                        return;
+                    }
+
+                    byte[] bodyBytes = exchange.getRequestBody().readAllBytes();
+                    String json = new String(bodyBytes, StandardCharsets.UTF_8).trim();
+                    if (json.isEmpty() || !json.startsWith("{")) {
+                        byte[] resp = "{\"error\":\"Invalid JSON\"}".getBytes(StandardCharsets.UTF_8);
+                        h.set("Content-Type", "application/json");
+                        exchange.sendResponseHeaders(400, resp.length);
+                        exchange.getResponseBody().write(resp);
+                        return;
+                    }
+
+                    BlacksmithOverlay.UiBlueprintSummary summary = BlacksmithOverlay.extractUiBlueprint(json);
+                    if (summary == null || summary.steps.isEmpty()) {
+                        byte[] resp = "{\"error\":\"Invalid Blade Designer JSON\"}".getBytes(StandardCharsets.UTF_8);
+                        h.set("Content-Type", "application/json");
+                        exchange.sendResponseHeaders(400, resp.length);
+                        exchange.getResponseBody().write(resp);
+                        return;
+                    }
+
+                    java.util.function.Consumer<String> miscFn = applyMiscJsonRef.get();
+                    if (miscFn != null) {
+                        miscFn.accept(json);
+                    }
+
+                    SwingUtilities.invokeLater(() -> {
+                        tabMiscBtn.doClick();
+                        miscShowWeaponBtn.doClick();
+                    });
+
+                    byte[] resp = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+                    h.set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, resp.length);
+                    exchange.getResponseBody().write(resp);
+                } catch (Throwable ex) {
+                    try {
+                        byte[] resp = "{\"error\":\"Internal error\"}".getBytes(StandardCharsets.UTF_8);
+                        exchange.getResponseHeaders().set("Content-Type", "application/json");
+                        exchange.sendResponseHeaders(500, resp.length);
+                        exchange.getResponseBody().write(resp);
+                    } catch (Throwable ignored) {
+                    }
+                } finally {
+                    exchange.close();
+                }
+            });
+            server.setExecutor(null);
+            server.start();
+            bladeBridgeServer = server;
+        } catch (Throwable ignored) {
+            // Port already in use or unavailable — fail silently so SAO-QoL-Tool still launches normally
+        }
     }
 
     private static void updateProcessCombo(
