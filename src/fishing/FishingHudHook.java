@@ -176,6 +176,12 @@ public final class FishingHudHook {
         return textCount;
     }
 
+    /** Clears draw buffer counts immediately after one render pass so buffers can never double-draw. */
+    public static void finishFrameDraw() {
+        rectCount = 0;
+        textCount = 0;
+    }
+
     public static String[] getTextStrings() {
         return TEXT_STR_BUF;
     }
@@ -390,7 +396,7 @@ public final class FishingHudHook {
                 distMeters,
                 cutHoldTicks);
 
-        int shift = Math.round(61 * curScale);
+        int shift = Math.round(58 * curScale);
         currentToastShift = shift;
         return shift;
     }

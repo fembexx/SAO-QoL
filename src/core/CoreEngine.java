@@ -147,6 +147,7 @@ public final class CoreEngine {
 
     public void install(Instrumentation inst) throws Exception {
         removeAllTrackedTransformersAndWatchers(inst);
+        removeLegacyOrphanedTransformersBestEffort(inst);
 
         ensureClassBootstrapped(inst, "painting.PaintingHook", "/painting/PaintingHook.class", "Painting-hook-cls-");
         ensureClassBootstrapped(inst, "painting.PaintingOverlay", "/painting/PaintingOverlay.class", "Painting-overlay-cls-");
@@ -427,34 +428,53 @@ public final class CoreEngine {
 
     private static void removeLegacyOrphanedTransformersBestEffort(Instrumentation inst) {
         try {
-            java.lang.reflect.Field mgrField = inst.getClass().getDeclaredField("mRetransformableTransformerManager");
-            mgrField.setAccessible(true);
-            Object mgr = mgrField.get(inst);
-            if (mgr == null) {
-                return;
+            Module instMod = inst.getClass().getModule();
+            Module selfMod = CoreEngine.class.getModule();
+            if (instMod != null && selfMod != null && instMod.isNamed()) {
+                try {
+                    inst.redefineModule(
+                            instMod,
+                            Set.of(),
+                            Map.of(),
+                            Map.of("sun.instrument", Set.of(selfMod)),
+                            Set.of(),
+                            Map.of());
+                } catch (Throwable ignored) {
+                }
             }
-            java.lang.reflect.Field listField = mgr.getClass().getDeclaredField("mTransformerList");
-            listField.setAccessible(true);
-            Object arr = listField.get(mgr);
-            if (!(arr instanceof Object[] infos)) {
-                return;
-            }
-            for (Object info : infos) {
-                if (info == null) continue;
-                java.lang.reflect.Field trField = info.getClass().getDeclaredField("mTransformer");
-                trField.setAccessible(true);
-                Object tr = trField.get(info);
-                if (tr instanceof ClassFileTransformer cft) {
-                    String cn = cft.getClass().getName();
-                    if (cn.startsWith("core.CoreEngine")
-                            || cn.startsWith("core.QoLCore")
-                            || cn.startsWith("painting.CoreEngine")
-                            || cn.startsWith("painting.PaintingCore")) {
-                        try {
-                            inst.removeTransformer(cft);
-                        } catch (Throwable ignored) {
+            for (String mgrFieldName : new String[] { "mRetransformableTransformerManager", "mTransformerManager" }) {
+                try {
+                    java.lang.reflect.Field mgrField = inst.getClass().getDeclaredField(mgrFieldName);
+                    mgrField.setAccessible(true);
+                    Object mgr = mgrField.get(inst);
+                    if (mgr == null) {
+                        continue;
+                    }
+                    java.lang.reflect.Field listField = mgr.getClass().getDeclaredField("mTransformerList");
+                    listField.setAccessible(true);
+                    Object arr = listField.get(mgr);
+                    if (!(arr instanceof Object[] infos)) {
+                        continue;
+                    }
+                    for (Object info : infos) {
+                        if (info == null) continue;
+                        java.lang.reflect.Field trField = info.getClass().getDeclaredField("mTransformer");
+                        trField.setAccessible(true);
+                        Object tr = trField.get(info);
+                        if (tr instanceof ClassFileTransformer cft) {
+                            String cn = cft.getClass().getName();
+                            if (cn.startsWith("core.CoreEngine")
+                                    || cn.startsWith("core.QoLCore")
+                                    || cn.startsWith("painting.CoreEngine")
+                                    || cn.startsWith("painting.PaintingCore")) {
+                                try {
+                                    inst.removeTransformer(cft);
+                                } catch (Throwable ignored) {
+                                }
+                            }
                         }
                     }
+                } catch (Throwable ignored) {
                 }
             }
         } catch (Throwable ignored) {
@@ -3961,6 +3981,17 @@ public final class CoreEngine {
 
     public static byte[] transformFishingManager(byte[] bytes, ClassFile cf, Mapper.FishingMappings fm) {
         ClassModel cm = cf.parse(bytes);
+        // Idempotency guard: never transform a class that already invokes fishing/FishingHudHook
+        for (MethodModel existing : cm.methods()) {
+            if (existing.code().isPresent()) {
+                for (CodeElement ce : existing.code().get()) {
+                    if (ce instanceof InvokeInstruction inv
+                            && "fishing/FishingHudHook".equals(inv.owner().asInternalName())) {
+                        return null;
+                    }
+                }
+            }
+        }
         return cf.transformClass(cm, (cb, ce) -> {
             if (!(ce instanceof MethodModel mm)) {
                 cb.with(ce);
@@ -4424,6 +4455,7 @@ public final class CoreEngine {
         code.goto_(tLoop);
 
         code.labelBinding(endAll);
+        code.invokestatic(CD_FISHING_HOOK, "finishFrameDraw", MethodTypeDesc.of(CD_void));
     }
 
     public static byte[] transformBlockBehaviour(byte[] classBytes, ClassFile cf, Mapper.Mappings m) {
