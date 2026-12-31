@@ -21,6 +21,7 @@ javac -encoding UTF-8 --release 25 --add-modules jdk.attach,jdk.httpserver -d "b
   "src\blacksmithing\AnvilInspectHook.java" ^
   "src\misc\MenuInspectHook.java" ^
   "src\misc\MenuInspectExtents.java" ^
+  "src\fishing\FishingHudHook.java" ^
   "src\mapper\Mapper.java" ^
   "src\core\CoreEngine.java" ^
   "src\core\QoLCore.java" ^

@@ -162,6 +162,10 @@ public final class Main {
     private static volatile int cfgMiscZoomSens = 80;
     private static volatile int cfgMiscResetSeq = 0;
     private static volatile int cfgMiscShowWeaponSeq = 0;
+    private static volatile boolean cfgFishHud = true;
+    private static volatile boolean cfgFishRadar = true;
+    private static volatile int cfgFishScale = 100;
+    private static volatile int cfgFishYOffset = 0;
     private static volatile boolean cfgWriterRunning = false;
 
     private static volatile boolean hasBsOverlay = false;
@@ -331,10 +335,12 @@ public final class Main {
         SaoUi.SaoTabButton tabHomeBtn = new SaoUi.SaoTabButton("Home", true);
         SaoUi.SaoTabButton tabPaintingBtn = new SaoUi.SaoTabButton("Painting", false);
         SaoUi.SaoTabButton tabBlacksmithBtn = new SaoUi.SaoTabButton("Blacksmithing", false);
+        SaoUi.SaoTabButton tabFishingBtn = new SaoUi.SaoTabButton("Fishing", false);
         SaoUi.SaoTabButton tabMiscBtn = new SaoUi.SaoTabButton("Misc", false);
         tabBar.add(tabHomeBtn);
         tabBar.add(tabPaintingBtn);
         tabBar.add(tabBlacksmithBtn);
+        tabBar.add(tabFishingBtn);
         tabBar.add(tabMiscBtn);
         tabStripWrap.add(tabBar, BorderLayout.WEST);
 
@@ -1064,7 +1070,386 @@ public final class Main {
         blacksmithTab.add(blacksmithCard, BorderLayout.NORTH);
         blacksmithTab.add(bsOverlayCard, BorderLayout.CENTER);
 
-        // 4) Misc Tab: SAO Inventory Menu "Inspect" button & Controls Reference
+        // 4) Fishing Tab: Interactive A/S/D Minigame HUD Settings + Live Preview
+        JPanel fishingTab = new JPanel(new BorderLayout(0, 8));
+        fishingTab.setOpaque(false);
+
+        SaoUi.RoundedCardPanel fishingCard = new SaoUi.RoundedCardPanel(themeRef, new Insets(10, 12, 10, 12));
+        fishingCard.setLayout(new BoxLayout(fishingCard, BoxLayout.Y_AXIS));
+        fishingCard.setAlignmentX(0f);
+
+        JPanel fishingTopRow = new JPanel(new BorderLayout(8, 0));
+        fishingTopRow.setOpaque(false);
+        fishingTopRow.setAlignmentX(0f);
+
+        SaoUi.SectionHeader fishingHeader = new SaoUi.SectionHeader("FISHING — MINIGAME HUD", themeRef);
+        SaoUi.SaoButton resetFishLayoutBtn = SaoUi.SaoButton.neutral("Reset Layout", themeRef);
+        resetFishLayoutBtn.setToolTipText("Reset fishing minigame HUD scale (100%) and vertical offset (0px)");
+
+        fishingTopRow.add(fishingHeader, BorderLayout.WEST);
+        fishingTopRow.add(resetFishLayoutBtn, BorderLayout.EAST);
+
+        boolean savedFishHud = true;
+        boolean savedFishRadar = true;
+        int savedFishScale = 100;
+        int savedFishYOffset = 0;
+        try {
+            Preferences prefs = userPrefs();
+            savedFishHud = prefs.getBoolean("fishHud", true);
+            savedFishRadar = prefs.getBoolean("fishRadar", true);
+            savedFishScale = Math.max(75, Math.min(150, prefs.getInt("fishScale", 100)));
+            savedFishYOffset = Math.max(-80, Math.min(40, prefs.getInt("fishYOffset", 0)));
+        } catch (Exception ignored) {
+        }
+        cfgFishHud = savedFishHud;
+        cfgFishRadar = savedFishRadar;
+        cfgFishScale = savedFishScale;
+        cfgFishYOffset = savedFishYOffset;
+
+        SaoUi.WrapFlowPanel fishingToggles = new SaoUi.WrapFlowPanel(12, 2);
+        SaoUi.SaoSwitch fishHudCheck = new SaoUi.SaoSwitch("A / S / D Minigame HUD", savedFishHud, themeRef);
+        fishHudCheck.setToolTipText("Replaces SAO's plain keybind line with an interactive fish battle lane and A / S / D counter-key prompts");
+        SaoUi.SaoSwitch fishRadarCheck = new SaoUi.SaoSwitch("Bite & Approach Radar", savedFishRadar, themeRef);
+        fishRadarCheck.setToolTipText("Shows a holographic bobber radar with nibble pips and a HOOK NOW! flash before a fish bites");
+        fishingToggles.add(fishHudCheck);
+        fishingToggles.add(fishRadarCheck);
+
+        JPanel fishScaleRow = new JPanel(new BorderLayout(10, 0));
+        fishScaleRow.setOpaque(false);
+        fishScaleRow.setAlignmentX(0f);
+        fishScaleRow.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
+        JLabel fishScaleTitleLabel = new JLabel("HUD Scale");
+        fishScaleTitleLabel.setFont(SaoUi.FONT_UI);
+        JLabel fishScaleValLabel = new JLabel(savedFishScale + "%");
+        fishScaleValLabel.setFont(SaoUi.FONT_UI_BOLD);
+        fishScaleValLabel.setPreferredSize(new Dimension(46, 20));
+        JSlider fishScaleSlider = new JSlider(75, 150, savedFishScale);
+        fishScaleSlider.setPreferredSize(new Dimension(180, 22));
+        fishScaleSlider.setToolTipText("Resize the in-game fishing minigame HUD panel (75% – 150%)");
+        SaoUi.styleSlider(fishScaleSlider, themeRef);
+        fishScaleRow.add(fishScaleTitleLabel, BorderLayout.WEST);
+        fishScaleRow.add(fishScaleSlider, BorderLayout.CENTER);
+        fishScaleRow.add(fishScaleValLabel, BorderLayout.EAST);
+
+        JPanel fishYOffsetRow = new JPanel(new BorderLayout(10, 0));
+        fishYOffsetRow.setOpaque(false);
+        fishYOffsetRow.setAlignmentX(0f);
+        fishYOffsetRow.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
+        JLabel fishYOffsetTitleLabel = new JLabel("Vertical Offset");
+        fishYOffsetTitleLabel.setFont(SaoUi.FONT_UI);
+        JLabel fishYOffsetValLabel = new JLabel((savedFishYOffset > 0 ? "+" : "") + savedFishYOffset + "px");
+        fishYOffsetValLabel.setFont(SaoUi.FONT_UI_BOLD);
+        fishYOffsetValLabel.setPreferredSize(new Dimension(46, 20));
+        JSlider fishYOffsetSlider = new JSlider(-80, 40, savedFishYOffset);
+        fishYOffsetSlider.setPreferredSize(new Dimension(180, 22));
+        fishYOffsetSlider.setToolTipText("Move the in-game fishing minigame HUD up (negative) or down (positive) above the hotbar");
+        SaoUi.styleSlider(fishYOffsetSlider, themeRef);
+        fishYOffsetRow.add(fishYOffsetTitleLabel, BorderLayout.WEST);
+        fishYOffsetRow.add(fishYOffsetSlider, BorderLayout.CENTER);
+        fishYOffsetRow.add(fishYOffsetValLabel, BorderLayout.EAST);
+
+        SaoUi.HintChipRow fishingHintRow = new SaoUi.HintChipRow(themeRef, new String[][] {
+            { "Fish Left", "Hold D" },
+            { "Fish Right", "Hold A" },
+            { "Away / Tired", "Hold S" }
+        });
+
+        fishingCard.add(fishingTopRow);
+        fishingCard.add(Box.createVerticalStrut(8));
+        fishingCard.add(fishingToggles);
+        fishingCard.add(Box.createVerticalStrut(6));
+        fishingCard.add(fishScaleRow);
+        fishingCard.add(Box.createVerticalStrut(2));
+        fishingCard.add(fishYOffsetRow);
+        fishingCard.add(Box.createVerticalStrut(6));
+        fishingCard.add(fishingHintRow);
+
+        // Live Interactive Fishing Minigame Preview Card
+        SaoUi.RoundedCardPanel fishPreviewCard = new SaoUi.RoundedCardPanel(themeRef, new Insets(10, 12, 10, 12));
+        fishPreviewCard.setLayout(new BorderLayout(0, 6));
+
+        JPanel fishPreviewHeaderRow = new JPanel(new BorderLayout(8, 0));
+        fishPreviewHeaderRow.setOpaque(false);
+        SaoUi.SectionHeader fishPreviewHeader = new SaoUi.SectionHeader("LIVE MINIGAME PREVIEW", themeRef);
+        SaoUi.StatusBadge fishPreviewBadge = new SaoUi.StatusBadge(themeRef);
+        fishPreviewBadge.setStatus("Try A / S / D", "ok");
+        fishPreviewHeaderRow.add(fishPreviewHeader, BorderLayout.WEST);
+        fishPreviewHeaderRow.add(fishPreviewBadge, BorderLayout.EAST);
+
+        final int[] fishSimKeys = { 0 };
+        final long[] fishSimTickMs = { System.currentTimeMillis() };
+        final int[] fishSimPhase = { 0 }; // 0=Left(D), 1=Rest(S), 2=Right(A)
+        final float[] fishSimX = { 0f };
+        final float[] fishSimStamina = { 0.82f };
+        final float[] fishSimStrain = { 0.34f };
+        final float[] fishSimDist = { 12.6f };
+        final boolean[] fishSimHit = { false };
+
+        JComponent fishPreviewCanvas = new JComponent() {
+            private final Color DEEP_NAVY = new Color(0x07, 0x15, 0x22);
+            private final Color TRACK_DARK = new Color(0x04, 0x0E, 0x17);
+            private final Color PANEL_BLUE = new Color(0x10, 0x2C, 0x40);
+            private final Color HOLO_CYAN = new Color(0x36, 0xCF, 0xFF);
+            private final Color LIGHT_CYAN = new Color(0x8C, 0xEB, 0xFF);
+            private final Color ICE_WHITE = new Color(0xE5, 0xF8, 0xFF);
+            private final Color MUTED = new Color(0x8F, 0xAF, 0xC4);
+            private final Color DIM = new Color(0x5D, 0x7A, 0x8E);
+            private final Color BORDER_DIM = new Color(0x25, 0x44, 0x5A);
+            private final Color WARN_CORAL = new Color(0xE5, 0x73, 0x73);
+            private final Color WARN_RED = new Color(0xFF, 0x4D, 0x5E);
+
+            @Override
+            public Dimension getPreferredSize() {
+                return new Dimension(460, 108);
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                SaoUi.enableQuality(g2);
+                int cw = getWidth();
+                int ch = getHeight();
+
+                // Background arena
+                g2.setColor(TRACK_DARK);
+                g2.fillRoundRect(0, 0, cw - 1, ch - 1, 6, 6);
+                g2.setColor(BORDER_DIM);
+                g2.drawRoundRect(0, 0, cw - 1, ch - 1, 6, 6);
+
+                long now = System.currentTimeMillis();
+                float t = (now % 100000L) / 1000f;
+                float pulse = 0.5f + 0.5f * (float) Math.sin(t * 7f);
+
+                int phase = fishSimPhase[0];
+                int reqKey = (phase == 0 ? 2 : phase == 2 ? 1 : 4);
+                int held = fishSimKeys[0];
+                boolean match = (held & reqKey) != 0;
+                boolean wrong = (phase == 0 && (held & 1) != 0) || (phase == 2 && (held & 2) != 0);
+                fishSimHit[0] = match;
+
+                String hdr;
+                Color hdrCol;
+                if (phase == 0) {
+                    hdr = "FISH LEFT  >>  HOLD [D]";
+                    hdrCol = LIGHT_CYAN;
+                } else if (phase == 2) {
+                    hdr = "HOLD [A]  <<  FISH RIGHT";
+                    hdrCol = LIGHT_CYAN;
+                } else {
+                    hdr = "RESTING  --  HOLD [S] REEL IN";
+                    hdrCol = ICE_WHITE;
+                }
+
+                // Scale preview softly so the panel fits neatly inside the card
+                float userScale = Math.max(0.75f, Math.min(1.18f, fishScaleSlider.getValue() / 100f));
+                int pw = Math.round(286 * userScale);
+                int ph = Math.round(72 * userScale);
+                pw = Math.min(cw - 18, pw);
+                ph = Math.min(ch - 14, ph);
+                int x1 = (cw - pw) / 2;
+                int y1 = (ch - ph) / 2;
+                int x2 = x1 + pw;
+                int y2 = y1 + ph;
+
+                Color borderCol = wrong ? WARN_CORAL : (match ? LIGHT_CYAN : HOLO_CYAN);
+
+                // Outer glow
+                g2.setColor(SaoUi.withAlpha(borderCol, match ? 58 : 34));
+                g2.fillRoundRect(x1 - 3, y1 - 3, pw + 6, ph + 6, 8, 8);
+                // Main body
+                g2.setColor(DEEP_NAVY);
+                g2.fillRoundRect(x1, y1, pw, ph, 5, 5);
+                g2.setColor(borderCol);
+                g2.drawRoundRect(x1, y1, pw - 1, ph - 1, 5, 5);
+
+                // Subtle SAO Aincrad corner brackets
+                int brk = 7;
+                g2.setColor(borderCol);
+                g2.fillRect(x1 - 1, y1 - 1, brk, 2);
+                g2.fillRect(x1 - 1, y1 - 1, 2, brk);
+                g2.fillRect(x2 - brk + 1, y1 - 1, brk, 2);
+                g2.fillRect(x2 - 1, y1 - 1, 2, brk);
+                g2.fillRect(x1 - 1, y2 - 1, brk, 2);
+                g2.fillRect(x1 - 1, y2 - brk + 1, 2, brk);
+                g2.fillRect(x2 - brk + 1, y2 - 1, brk, 2);
+                g2.fillRect(x2 - 1, y2 - brk + 1, 2, brk);
+
+                // Header strip
+                int hdrH = Math.max(18, Math.round(ph * 0.28f));
+                g2.setColor(PANEL_BLUE);
+                g2.fillRect(x1 + 1, y1 + 1, pw - 2, hdrH);
+                g2.setColor(SaoUi.withAlpha(borderCol, 150));
+                g2.fillRect(x1 + 1, y1 + hdrH, pw - 2, 1);
+
+                g2.setFont(SaoUi.FONT_SMALL_BTN);
+                FontMetrics fm = g2.getFontMetrics();
+                g2.setColor(hdrCol);
+                String distTxt = String.format(java.util.Locale.ROOT, "%.1fm", fishSimDist[0]);
+                int distW = fm.stringWidth(distTxt);
+                g2.drawString(distTxt, x2 - distW - 8, y1 + (hdrH - fm.getHeight()) / 2 + fm.getAscent());
+                int hdrMaxW = pw - distW - 22;
+                String drawHdr = hdr;
+                if (fm.stringWidth(drawHdr) > hdrMaxW) {
+                    drawHdr = reqKey == 2 ? "HOLD [D]" : reqKey == 1 ? "HOLD [A]" : "HOLD [S]";
+                }
+                g2.drawString(drawHdr, x1 + (pw - distW - 10 - fm.stringWidth(drawHdr)) / 2,
+                        y1 + (hdrH - fm.getHeight()) / 2 + fm.getAscent());
+
+                // Fish battle lane
+                int lx = x1 + 10;
+                int lw = pw - 20;
+                int ly = y1 + hdrH + 6;
+                int lh = Math.max(14, Math.round(ph * 0.23f));
+                g2.setColor(TRACK_DARK);
+                g2.fillRect(lx, ly, lw, lh);
+                g2.setColor(BORDER_DIM);
+                g2.drawRect(lx, ly, lw - 1, lh - 1);
+
+                int zw = (lw - 2) / 3;
+                int zx = (phase == 0) ? (lx + 1) : (phase == 2 ? lx + lw - 1 - zw : lx + (lw - zw) / 2);
+                g2.setColor(SaoUi.withAlpha(HOLO_CYAN, 60 + Math.round(pulse * 55)));
+                g2.fillRect(zx, ly + 1, zw, lh - 2);
+
+                int midX = lx + lw / 2;
+                int fishCx = midX + Math.round(fishSimX[0] * (lw / 2f - 18));
+                int fishCy = ly + lh / 2;
+                int dir = (phase == 0) ? -1 : 1;
+                Color fishCol = match ? LIGHT_CYAN : HOLO_CYAN;
+                g2.setColor(fishCol);
+                g2.fillRect(fishCx - 6, fishCy - 3, 12, 6);
+                g2.fillRect(fishCx + (dir > 0 ? 6 : -9), fishCy - 2, 3, 4);
+                g2.fillRect(fishCx - dir * 9, fishCy - 4, 3, 3);
+                g2.fillRect(fishCx - dir * 9, fishCy + 1, 3, 3);
+                g2.setColor(DEEP_NAVY);
+                g2.fillRect(fishCx + dir * 3, fishCy - 2, 2, 2);
+
+                // Keycap Trio: A / S / D (crisp ASCII letters + vector chevrons/checkmarks)
+                int ky = ly + lh + 6;
+                int kh = Math.max(18, Math.round(ph * 0.30f));
+                int gap = 10;
+                int kw = (lw - gap * 2) / 3;
+                String[] kLabels = { "A", "S", "D" };
+                int[] kBits = { 1, 4, 2 };
+                g2.setFont(SaoUi.FONT_UI_BOLD);
+                FontMetrics fmk = g2.getFontMetrics();
+                for (int i = 0; i < 3; i++) {
+                    int kx = lx + i * (kw + gap);
+                    int kcy = ky + kh / 2;
+                    boolean isTgt = (reqKey == kBits[i]);
+                    boolean isHld = (held & kBits[i]) != 0;
+                    boolean isWrg = isHld && ((phase == 0 && kBits[i] == 1) || (phase == 2 && kBits[i] == 2));
+                    boolean isPerf = isTgt && isHld && !isWrg;
+                    Color kBg = isWrg ? SaoUi.withAlpha(WARN_CORAL, 95)
+                            : isPerf ? SaoUi.withAlpha(HOLO_CYAN, 225)
+                            : isTgt ? SaoUi.withAlpha(HOLO_CYAN, 70)
+                            : PANEL_BLUE;
+                    Color kBrd = isWrg ? WARN_RED
+                            : isPerf ? ICE_WHITE
+                            : isTgt ? (pulse > 0.45f ? LIGHT_CYAN : HOLO_CYAN)
+                            : BORDER_DIM;
+                    Color kTxt = isPerf ? DEEP_NAVY : (isTgt || isHld ? ICE_WHITE : DIM);
+
+                    if (isPerf || isTgt || isWrg) {
+                        Color glowCol = isWrg ? WARN_RED : (isPerf ? LIGHT_CYAN : HOLO_CYAN);
+                        g2.setColor(SaoUi.withAlpha(glowCol, isPerf ? 72 : (42 + Math.round(pulse * 40))));
+                        g2.fillRoundRect(kx - 2, ky - 2, kw + 4, kh + 4, 5, 5);
+                    }
+                    g2.setColor(kBg);
+                    g2.fillRoundRect(kx, ky, kw, kh, 3, 3);
+                    g2.setColor(kBrd);
+                    g2.drawRoundRect(kx, ky, kw - 1, kh - 1, 3, 3);
+
+                    if (isPerf) {
+                        g2.setColor(SaoUi.withAlpha(LIGHT_CYAN, 210));
+                        g2.fillRect(kx + 2, ky + 1, kw - 4, 1);
+                        // Crisp vector checkmark on right side
+                        int cx = kx + kw - 16;
+                        g2.setColor(DEEP_NAVY);
+                        g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                        g2.drawLine(cx, kcy, cx + 3, kcy + 3);
+                        g2.drawLine(cx + 3, kcy + 3, cx + 8, kcy - 3);
+                        g2.setStroke(new BasicStroke(1f));
+                    } else if (isTgt) {
+                        Color chevCol = pulse > 0.4f ? LIGHT_CYAN : HOLO_CYAN;
+                        g2.setColor(SaoUi.withAlpha(chevCol, 200));
+                        g2.fillRect(kx + 3, ky + kh - 2, kw - 6, 1);
+                        // Smooth animated inward chevrons
+                        float slide = pulse * 2.0f;
+                        int lxCh = Math.round(kx + 11 + slide);
+                        int rxCh = Math.round(kx + kw - 11 - slide);
+                        g2.setColor(chevCol);
+                        g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                        g2.drawLine(lxCh - 3, kcy - 3, lxCh + 1, kcy);
+                        g2.drawLine(lxCh + 1, kcy, lxCh - 3, kcy + 3);
+                        g2.drawLine(rxCh + 3, kcy - 3, rxCh - 1, kcy);
+                        g2.drawLine(rxCh - 1, kcy, rxCh + 3, kcy + 3);
+                        g2.setStroke(new BasicStroke(1f));
+                    } else if (isWrg) {
+                        // Crisp vector X mark on right side
+                        int cx = kx + kw - 14;
+                        g2.setColor(ICE_WHITE);
+                        g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                        g2.drawLine(cx, kcy - 3, cx + 6, kcy + 3);
+                        g2.drawLine(cx + 6, kcy - 3, cx, kcy + 3);
+                        g2.setStroke(new BasicStroke(1f));
+                    } else {
+                        g2.setColor(SaoUi.withAlpha(DEEP_NAVY, 160));
+                        g2.fillRect(kx + 1, ky + kh - 2, kw - 2, 1);
+                    }
+
+                    g2.setColor(kTxt);
+                    g2.drawString(kLabels[i], kx + (kw - fmk.stringWidth(kLabels[i])) / 2,
+                            ky + (kh - fmk.getHeight()) / 2 + fmk.getAscent());
+                }
+
+                g2.dispose();
+            }
+        };
+        fishPreviewCanvas.setFocusable(true);
+        fishPreviewCanvas.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        fishPreviewCanvas.setToolTipText("Hold A, S, or D on your keyboard (or click the keycaps) to test the minigame!");
+        fishPreviewCanvas.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                fishPreviewCanvas.requestFocusInWindow();
+                int cw = fishPreviewCanvas.getWidth();
+                if (e.getX() < cw * 0.38) fishSimKeys[0] |= 1;
+                else if (e.getX() > cw * 0.62) fishSimKeys[0] |= 2;
+                else fishSimKeys[0] |= 4;
+                fishPreviewCanvas.repaint();
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                fishSimKeys[0] = 0;
+                fishPreviewCanvas.repaint();
+            }
+        });
+        fishPreviewCanvas.addKeyListener(new java.awt.event.KeyAdapter() {
+            @Override
+            public void keyPressed(java.awt.event.KeyEvent e) {
+                int kc = e.getKeyCode();
+                if (kc == java.awt.event.KeyEvent.VK_A) fishSimKeys[0] |= 1;
+                else if (kc == java.awt.event.KeyEvent.VK_D) fishSimKeys[0] |= 2;
+                else if (kc == java.awt.event.KeyEvent.VK_S) fishSimKeys[0] |= 4;
+            }
+
+            @Override
+            public void keyReleased(java.awt.event.KeyEvent e) {
+                int kc = e.getKeyCode();
+                if (kc == java.awt.event.KeyEvent.VK_A) fishSimKeys[0] &= ~1;
+                else if (kc == java.awt.event.KeyEvent.VK_D) fishSimKeys[0] &= ~2;
+                else if (kc == java.awt.event.KeyEvent.VK_S) fishSimKeys[0] &= ~4;
+            }
+        });
+
+        fishPreviewCard.add(fishPreviewHeaderRow, BorderLayout.NORTH);
+        fishPreviewCard.add(fishPreviewCanvas, BorderLayout.CENTER);
+
+        fishingTab.add(fishingCard, BorderLayout.NORTH);
+        fishingTab.add(fishPreviewCard, BorderLayout.CENTER);
+
+        // 5) Misc Tab: SAO Inventory Menu "Inspect" button & Controls Reference
         JPanel miscTab = new JPanel(new BorderLayout(0, 8));
         miscTab.setOpaque(false);
 
@@ -1300,6 +1685,7 @@ public final class Main {
         mainTabDeck.add(homeTab, "home");
         mainTabDeck.add(paintingTab, "painting");
         mainTabDeck.add(blacksmithTab, "blacksmith");
+        mainTabDeck.add(fishingTab, "fishing");
         mainTabDeck.add(miscTab, "misc");
         mainTabLayout.show(mainTabDeck, "home");
 
@@ -1319,6 +1705,7 @@ public final class Main {
             tabHomeBtn.setActiveTab("home".equals(activeTab[0]));
             tabPaintingBtn.setActiveTab("painting".equals(activeTab[0]));
             tabBlacksmithBtn.setActiveTab("blacksmith".equals(activeTab[0]));
+            tabFishingBtn.setActiveTab("fishing".equals(activeTab[0]));
             tabMiscBtn.setActiveTab("misc".equals(activeTab[0]));
             tabStripWrap.repaint();
         };
@@ -1327,10 +1714,14 @@ public final class Main {
             mainTabLayout.show(mainTabDeck, tabId);
             updateTabButtons.run();
             fitFrameToActiveTab.run();
+            if ("fishing".equals(tabId)) {
+                fishPreviewCanvas.requestFocusInWindow();
+            }
         };
         tabHomeBtn.addActionListener(e -> switchTab.accept("home"));
         tabPaintingBtn.addActionListener(e -> switchTab.accept("painting"));
         tabBlacksmithBtn.addActionListener(e -> switchTab.accept("blacksmith"));
+        tabFishingBtn.addActionListener(e -> switchTab.accept("fishing"));
         tabMiscBtn.addActionListener(e -> switchTab.accept("misc"));
 
         centerStack.add(tabStripWrap, BorderLayout.NORTH);
@@ -1394,6 +1785,10 @@ public final class Main {
             bsStepStatsLabel.setForeground(t.text);
             bsStepHintLabel.setForeground(t.dim);
             bsProgressStatsLabel.setForeground(t.muted);
+            fishScaleTitleLabel.setForeground(t.muted);
+            fishScaleValLabel.setForeground(t.text);
+            fishYOffsetTitleLabel.setForeground(t.muted);
+            fishYOffsetValLabel.setForeground(t.text);
             miscDragSensTitleLabel.setForeground(t.muted);
             miscDragSensValLabel.setForeground(t.text);
             miscZoomSensTitleLabel.setForeground(t.muted);
@@ -1892,6 +2287,10 @@ public final class Main {
             cfgMiscInspect = miscInspectCheck.isSelected();
             cfgMiscDragSens = miscDragSensSlider.getValue();
             cfgMiscZoomSens = miscZoomSensSlider.getValue();
+            cfgFishHud = fishHudCheck.isSelected();
+            cfgFishRadar = fishRadarCheck.isSelected();
+            cfgFishScale = fishScaleSlider.getValue();
+            cfgFishYOffset = fishYOffsetSlider.getValue();
             scheduleConfigWrite(
                     hasOverlay && showOverlayCheck.isSelected(),
                     opacitySlider.getValue(),
@@ -2004,6 +2403,51 @@ public final class Main {
         resetMiscInspectBtn.addActionListener(e -> {
             cfgMiscResetSeq++;
             pushGlobalSettings.run();
+        });
+        fishHudCheck.addActionListener(e -> {
+            try {
+                userPrefs().putBoolean("fishHud", fishHudCheck.isSelected());
+            } catch (Exception ignored) {
+            }
+            pushGlobalSettings.run();
+        });
+        fishRadarCheck.addActionListener(e -> {
+            try {
+                userPrefs().putBoolean("fishRadar", fishRadarCheck.isSelected());
+            } catch (Exception ignored) {
+            }
+            pushGlobalSettings.run();
+        });
+        fishScaleSlider.addChangeListener(e -> {
+            int val = fishScaleSlider.getValue();
+            fishScaleValLabel.setText(val + "%");
+            try {
+                userPrefs().putInt("fishScale", val);
+            } catch (Exception ignored) {
+            }
+            pushGlobalSettings.run();
+            fishPreviewCanvas.repaint();
+        });
+        fishYOffsetSlider.addChangeListener(e -> {
+            int val = fishYOffsetSlider.getValue();
+            fishYOffsetValLabel.setText((val > 0 ? "+" : "") + val + "px");
+            try {
+                userPrefs().putInt("fishYOffset", val);
+            } catch (Exception ignored) {
+            }
+            pushGlobalSettings.run();
+        });
+        resetFishLayoutBtn.addActionListener(e -> {
+            fishScaleSlider.setValue(100);
+            fishYOffsetSlider.setValue(0);
+            try {
+                Preferences prefs = userPrefs();
+                prefs.putInt("fishScale", 100);
+                prefs.putInt("fishYOffset", 0);
+            } catch (Exception ignored) {
+            }
+            pushGlobalSettings.run();
+            fishPreviewCanvas.repaint();
         });
 
         applyMiscJsonRef.set((rawJson) -> {
@@ -2338,11 +2782,33 @@ public final class Main {
         Timer discordTimer = new Timer(60_000, e -> fetchDiscordInviteAsync(discordCard));
         discordTimer.start();
 
+        Timer fishPreviewTimer = new Timer(50, e -> {
+            if (!"fishing".equals(activeTab[0]) || !frame.isShowing()) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (now - fishSimTickMs[0] > 3200L) {
+                fishSimTickMs[0] = now;
+                fishSimPhase[0] = (fishSimPhase[0] + 1) % 3;
+            }
+            int ph = fishSimPhase[0];
+            float targetX = (ph == 0) ? -0.78f : (ph == 2) ? 0.78f : (float) Math.sin(now / 450.0) * 0.12f;
+            fishSimX[0] += (targetX - fishSimX[0]) * 0.18f;
+            float targetStrain = (ph == 1 ? 0.24f : 0.48f);
+            fishSimStrain[0] += (targetStrain - fishSimStrain[0]) * 0.08f;
+            fishSimStamina[0] -= (fishSimHit[0] ? 0.008f : 0.002f);
+            if (fishSimStamina[0] < 0.15f) fishSimStamina[0] = 0.96f;
+            fishSimDist[0] = 3.2f + fishSimStamina[0] * 11.4f;
+            fishPreviewCanvas.repaint();
+        });
+        fishPreviewTimer.start();
+
         frame.addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent e) {
                 progressTimer.stop();
                 discordTimer.stop();
+                fishPreviewTimer.stop();
                 injectBtn.setEnabled(false);
                 deleteOverlayFiles();
                 deleteBsOverlayFiles();
@@ -2609,6 +3075,10 @@ public final class Main {
                         + "\nmiscZoomSens=" + cfgMiscZoomSens
                         + "\nmiscResetSeq=" + cfgMiscResetSeq
                         + "\nmiscShowWeaponSeq=" + cfgMiscShowWeaponSeq
+                        + "\nfishHud=" + cfgFishHud
+                        + "\nfishRadar=" + cfgFishRadar
+                        + "\nfishScale=" + cfgFishScale
+                        + "\nfishYOffset=" + cfgFishYOffset
                         + "\nfilter=" + filter + "\n");
     }
 

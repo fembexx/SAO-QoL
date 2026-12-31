@@ -4,6 +4,7 @@ import blacksmithing.AnvilInspectHook;
 import blacksmithing.BlacksmithHook;
 import blacksmithing.BlacksmithOverlay;
 import blacksmithing.BlacksmithQuad;
+import fishing.FishingHudHook;
 import mapper.Mapper;
 import misc.MenuInspectExtents;
 import misc.MenuInspectHook;
@@ -73,6 +74,11 @@ public final class CoreEngine {
     private static final ClassDesc CD_ANVIL_INSPECT = ClassDesc.of("blacksmithing.AnvilInspectHook");
     private static final ClassDesc CD_MENU_INSPECT = ClassDesc.of("misc.MenuInspectHook");
     private static final ClassDesc CD_MENU_EXTENTS = ClassDesc.of("misc.MenuInspectExtents");
+    private static final ClassDesc CD_FISHING_HOOK = ClassDesc.of("fishing.FishingHudHook");
+    private static final ClassDesc CD_FISHING_BOBBER = ClassDesc.ofInternalName("net/minecraft/world/entity/projectile/FishingHook");
+    private static final ClassDesc CD_PLAYER = ClassDesc.ofInternalName("net/minecraft/world/entity/player/Player");
+    private static final ClassDesc CD_DELTA_TRACKER = ClassDesc.ofInternalName("net/minecraft/client/DeltaTracker");
+    private static final ClassDesc CD_KEY_MAPPING = ClassDesc.ofInternalName("net/minecraft/client/KeyMapping");
     private static final ClassDesc CD_ENUM = ClassDesc.of("java.lang.Enum");
     private static final ClassDesc CD_LIST = ClassDesc.of("java.util.List");
     private static final ClassDesc CD_MC_GUI = ClassDesc.ofInternalName("net/minecraft/client/gui/Gui");
@@ -155,6 +161,7 @@ public final class CoreEngine {
         ensureClassBootstrapped(inst, "blacksmithing.AnvilInspectHook", "/blacksmithing/AnvilInspectHook.class", "Painting-anvilhook-cls-");
         ensureClassBootstrapped(inst, "misc.MenuInspectExtents", "/misc/MenuInspectExtents.class", "Painting-menuextents-cls-");
         ensureClassBootstrapped(inst, "misc.MenuInspectHook", "/misc/MenuInspectHook.class", "Painting-menuinspect-cls-");
+        ensureClassBootstrapped(inst, "fishing.FishingHudHook", "/fishing/FishingHudHook.class", "Painting-fishhook-cls-");
 
         System.setProperty("sao.qol.active", "true");
         System.setProperty("sao.qol.menuInspect", "true");
@@ -163,6 +170,8 @@ public final class CoreEngine {
         System.setProperty("sao.qol.paintPan", "true");
         System.setProperty("sao.qol.paintEyedropper", "true");
         System.setProperty("sao.qol.paintGrid", "true");
+        System.setProperty("sao.qol.fishHud", "true");
+        System.setProperty("sao.qol.fishRadar", "true");
         PaintingOverlay.ensureWatcher();
         BlacksmithHook.ensureWatcher();
         BlacksmithOverlay.ensureWatcher();
@@ -212,6 +221,10 @@ public final class CoreEngine {
                             && resolved.menuInspect.itemsPanelInternal.equals(className)) {
                         return transformItemsPanel(classfileBuffer, classFileFor(loader), resolved.menuInspect);
                     }
+                    if (resolved.fishing != null
+                            && resolved.fishing.managerInternal.equals(className)) {
+                        return transformFishingManager(classfileBuffer, classFileFor(loader), resolved.fishing);
+                    }
                     if (resolved.screenInternal.equals(className)) {
                         return transformScreen(classfileBuffer, classFileFor(loader), resolved);
                     }
@@ -257,6 +270,10 @@ public final class CoreEngine {
         System.setProperty("sao.qol.paintPan", "false");
         System.setProperty("sao.qol.paintEyedropper", "false");
         System.setProperty("sao.qol.paintGrid", "false");
+        System.setProperty("sao.qol.fishHud", "false");
+        System.setProperty("sao.qol.fishRadar", "false");
+        System.clearProperty("sao.qol.fishScale");
+        System.clearProperty("sao.qol.fishYOffset");
         System.clearProperty("sao.qol.paintResetFov");
         System.clearProperty("sao.qol.weaponPreview");
         System.clearProperty("sao.qol.weaponPreviewCloseScreen");
@@ -305,13 +322,31 @@ public final class CoreEngine {
         AnvilInspectHook.reset();
         MenuInspectHook.reset();
         MenuInspectExtents.reset();
+        try {
+            ensureClassBootstrapped(inst, "fishing.FishingHudHook", "/fishing/FishingHudHook.class", "Painting-fishhook-cls-");
+        } catch (Throwable ignored) {
+        }
+        try {
+            FishingHudHook.reset();
+        } catch (Throwable ignored) {
+        }
         PaintingOverlay.clearCache();
         BlacksmithOverlay.onExitAnvil();
         BlacksmithOverlay.clearCache();
         BlacksmithQuad.clearCache();
 
         // 6) Retransform every target class individually so one error never blocks restoring the rest
-        Class<?>[] targets = (m != null) ? findLoadedTargetClasses(inst, m) : new Class<?>[0];
+        List<Class<?>> targetList = new ArrayList<>();
+        if (m != null) {
+            java.util.Collections.addAll(targetList, findLoadedTargetClasses(inst, m));
+        }
+        if (m == null || m.fishing == null) {
+            Class<?> fishFallback = findFishingManagerFallback(inst);
+            if (fishFallback != null && !targetList.contains(fishFallback)) {
+                targetList.add(fishFallback);
+            }
+        }
+        Class<?>[] targets = targetList.toArray(new Class<?>[0]);
         int restoredCount = 0;
         for (Class<?> target : targets) {
             try {
@@ -464,6 +499,10 @@ public final class CoreEngine {
             }
             Runnable cleanupTask = () -> {
                 try {
+                    FishingHudHook.reset();
+                } catch (Throwable ignored) {
+                }
+                try {
                     if (fPaintCam != null && m != null && m.camFovField != null) {
                         java.lang.reflect.Field f = fPaintCam.getDeclaredField(m.camFovField);
                         f.setAccessible(true);
@@ -540,6 +579,8 @@ public final class CoreEngine {
             private boolean lastMiscInspect = !"false".equals(System.getProperty("sao.qol.menuInspect"));
             private boolean lastPaintZoom = !"false".equals(System.getProperty("sao.qol.paintZoom"));
             private boolean lastPaintPan = !"false".equals(System.getProperty("sao.qol.paintPan"));
+            private boolean lastFishHud = !"false".equals(System.getProperty("sao.qol.fishHud"));
+            private boolean lastFishRadar = !"false".equals(System.getProperty("sao.qol.fishRadar"));
             private int lastMiscResetSeq = Integer.MIN_VALUE;
             private int lastMiscShowWeaponSeq = 0;
             private int lastPaintResetSeq = Integer.MIN_VALUE;
@@ -566,6 +607,10 @@ public final class CoreEngine {
                     boolean nextPaintPan = lastPaintPan;
                     boolean nextPaintEyedropper = !"false".equals(System.getProperty("sao.qol.paintEyedropper"));
                     boolean nextPaintGrid = !"false".equals(System.getProperty("sao.qol.paintGrid"));
+                    boolean nextFishHud = lastFishHud;
+                    boolean nextFishRadar = lastFishRadar;
+                    String nextFishScale = null;
+                    String nextFishYOffset = null;
                     String nextPaintDragSens = null;
                     String nextPaintZoomSens = null;
                     String nextSens = null;
@@ -620,6 +665,14 @@ public final class CoreEngine {
                                 nextMiscShowWeaponSeq = Integer.parseInt(line.substring(18).trim());
                             } catch (NumberFormatException ignored) {
                             }
+                        } else if (line.startsWith("fishHud=")) {
+                            nextFishHud = Boolean.parseBoolean(line.substring(8).trim());
+                        } else if (line.startsWith("fishRadar=")) {
+                            nextFishRadar = Boolean.parseBoolean(line.substring(10).trim());
+                        } else if (line.startsWith("fishScale=")) {
+                            nextFishScale = line.substring(10).trim();
+                        } else if (line.startsWith("fishYOffset=")) {
+                            nextFishYOffset = line.substring(12).trim();
                         }
                     }
                     if (nextPaintDragSens != null && !nextPaintDragSens.isEmpty()) {
@@ -632,6 +685,20 @@ public final class CoreEngine {
                     System.setProperty("sao.qol.paintPan", Boolean.toString(nextPaintPan));
                     System.setProperty("sao.qol.paintEyedropper", Boolean.toString(nextPaintEyedropper));
                     System.setProperty("sao.qol.paintGrid", Boolean.toString(nextPaintGrid));
+                    if (nextFishScale != null && !nextFishScale.isEmpty()) {
+                        System.setProperty("sao.qol.fishScale", nextFishScale);
+                    }
+                    if (nextFishYOffset != null && !nextFishYOffset.isEmpty()) {
+                        System.setProperty("sao.qol.fishYOffset", nextFishYOffset);
+                    }
+                    System.setProperty("sao.qol.fishHud", Boolean.toString(nextFishHud));
+                    System.setProperty("sao.qol.fishRadar", Boolean.toString(nextFishRadar));
+                    if ((!nextFishHud && lastFishHud && !nextFishRadar)
+                            || (!nextFishRadar && lastFishRadar && !nextFishHud)) {
+                        FishingHudHook.reset();
+                    }
+                    lastFishHud = nextFishHud;
+                    lastFishRadar = nextFishRadar;
                     if (!nextPaintZoom && lastPaintZoom) {
                         PaintingPan.reset();
                         System.setProperty("sao.qol.paintResetFov", "true");
@@ -3806,6 +3873,44 @@ public final class CoreEngine {
         }
     }
 
+    private static Class<?> findFishingManagerFallback(Instrumentation inst) {
+        for (Class<?> cls : inst.getAllLoadedClasses()) {
+            String name = cls.getName();
+            if (!name.startsWith("com.cxrpss.saomod.") || name.contains("$") || !inst.isModifiableClass(cls)) {
+                continue;
+            }
+            try {
+                boolean hasMovement = false;
+                boolean hasGuiLayers = false;
+                boolean hasFishingHook = false;
+                for (java.lang.reflect.Method mm : cls.getDeclaredMethods()) {
+                    String mn = mm.getName();
+                    Class<?>[] pts = mm.getParameterTypes();
+                    if ("onMovementInput".equals(mn) && pts.length == 1
+                            && "net.neoforged.neoforge.client.event.MovementInputUpdateEvent".equals(pts[0].getName())) {
+                        hasMovement = true;
+                    } else if ("registerGuiLayers".equals(mn) && pts.length == 1
+                            && "net.neoforged.neoforge.client.event.RegisterGuiLayersEvent".equals(pts[0].getName())) {
+                        hasGuiLayers = true;
+                    }
+                    if (!hasFishingHook) {
+                        for (Class<?> pt : pts) {
+                            if ("net.minecraft.world.entity.projectile.FishingHook".equals(pt.getName())) {
+                                hasFishingHook = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (hasMovement && hasGuiLayers && hasFishingHook) {
+                    return cls;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
     private static Class<?>[] findLoadedTargetClasses(Instrumentation inst, Mapper.Mappings m) {
         List<Class<?>> toRetransform = new ArrayList<>();
         String cameraDot = m.cameraInternal.replace('/', '.');
@@ -3820,6 +3925,7 @@ public final class CoreEngine {
                 : null;
         String menuScrDot = (m.menuInspect != null) ? m.menuInspect.menuScreenInternal.replace('/', '.') : null;
         String itemsPanelDot = (m.menuInspect != null) ? m.menuInspect.itemsPanelInternal.replace('/', '.') : null;
+        String fishingMgrDot = (m.fishing != null) ? m.fishing.managerInternal.replace('/', '.') : null;
         String easelDot = m.easelRendererInternal != null ? m.easelRendererInternal.replace('/', '.') : null;
         String blockBehaviourDot = m.easelBlockInternal != null ? BLOCK_BEHAVIOUR_INTERNAL.replace('/', '.') : null;
         for (Class<?> cls : inst.getAllLoadedClasses()) {
@@ -3832,6 +3938,7 @@ public final class CoreEngine {
                     || (bsAnvilDot != null && bsAnvilDot.equals(name))
                     || (menuScrDot != null && menuScrDot.equals(name))
                     || (itemsPanelDot != null && itemsPanelDot.equals(name))
+                    || (fishingMgrDot != null && fishingMgrDot.equals(name))
                     || (easelDot != null && easelDot.equals(name))
                     || (blockBehaviourDot != null && blockBehaviourDot.equals(name)))
                     && inst.isModifiableClass(cls)) {
@@ -3850,6 +3957,473 @@ public final class CoreEngine {
                 .orElse(ClassHierarchyResolver.defaultResolver())
                 .cached();
         return ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(resolver));
+    }
+
+    public static byte[] transformFishingManager(byte[] bytes, ClassFile cf, Mapper.FishingMappings fm) {
+        ClassModel cm = cf.parse(bytes);
+        return cf.transformClass(cm, (cb, ce) -> {
+            if (!(ce instanceof MethodModel mm)) {
+                cb.with(ce);
+                return;
+            }
+            String name = mm.methodName().stringValue();
+            String desc = mm.methodTypeSymbol().descriptorString();
+            int flags = mm.flags().flagsMask();
+            boolean isStatic = (flags & ClassFile.ACC_STATIC) != 0;
+
+            // Hook A: Bite / Landed / Snapped / Escaped event packets
+            if (isStatic
+                    && fm.onEventPacketMethod != null
+                    && fm.cdEventPacket != null
+                    && fm.cdEventKindEnum != null
+                    && fm.onEventPacketMethod.equals(name)
+                    && ("(" + fm.cdEventPacket.descriptorString() + ")V").equals(desc)) {
+                cb.transformMethod(mm, MethodTransform.transformingCode(CodeTransform.ofStateful(() -> new CodeTransform() {
+                    private boolean emitted = false;
+
+                    @Override
+                    public void accept(CodeBuilder code, CodeElement e) {
+                        if (!emitted) {
+                            emitted = true;
+                            int mcSlot = code.allocateLocal(TypeKind.REFERENCE);
+                            int plSlot = code.allocateLocal(TypeKind.REFERENCE);
+                            Label skipEvt = code.newLabel();
+                            Label notLocal = code.newLabel();
+                            Label gotLocal = code.newLabel();
+
+                            code.invokestatic(CD_MC, "getInstance", MethodTypeDesc.of(CD_MC));
+                            code.astore(mcSlot);
+                            code.aload(mcSlot);
+                            code.ifnull(skipEvt);
+                            code.aload(mcSlot);
+                            code.getfield(CD_MC, "player", CD_LOCAL_PLAYER);
+                            code.astore(plSlot);
+                            code.aload(plSlot);
+                            code.ifnull(skipEvt);
+
+                            code.aload(0);
+                            code.invokevirtual(fm.cdEventPacket, "hook", MethodTypeDesc.of(CD_int));
+
+                            code.aload(0);
+                            code.invokevirtual(fm.cdEventPacket, "angler", MethodTypeDesc.of(CD_int));
+                            code.aload(plSlot);
+                            code.invokevirtual(CD_LOCAL_PLAYER, "getId", MethodTypeDesc.of(CD_int));
+                            code.if_icmpne(notLocal);
+                            code.iconst_1();
+                            code.goto_(gotLocal);
+                            code.labelBinding(notLocal);
+                            code.iconst_0();
+                            code.labelBinding(gotLocal);
+
+                            code.aload(0);
+                            code.invokevirtual(fm.cdEventPacket, "kind", MethodTypeDesc.of(fm.cdEventKindEnum));
+                            code.invokevirtual(CD_ENUM, "ordinal", MethodTypeDesc.of(CD_int));
+
+                            code.aload(0);
+                            code.invokevirtual(fm.cdEventPacket, "rank", MethodTypeDesc.of(CD_int));
+
+                            code.invokestatic(CD_FISHING_HOOK, "onFishEvent",
+                                    MethodTypeDesc.of(CD_void, CD_int, CD_boolean, CD_int, CD_int));
+                            code.labelBinding(skipEvt);
+                        }
+                        code.with(e);
+                    }
+                })));
+                return;
+            }
+
+            // Hook B: Fishing HUD render method (state prep + vanilla hint suppression + toast shift + draw buffers)
+            if (isStatic
+                    && fm.hudRenderMethod.equals(name)
+                    && "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/DeltaTracker;)V".equals(desc)) {
+                cb.transformMethod(mm, MethodTransform.transformingCode(CodeTransform.ofStateful(() -> new CodeTransform() {
+                    private boolean prepared = false;
+
+                    @Override
+                    public void accept(CodeBuilder code, CodeElement e) {
+                        if (!prepared
+                                && e instanceof InvokeInstruction inv
+                                && inv.opcode() == Opcode.INVOKEINTERFACE
+                                && "net/minecraft/client/DeltaTracker".equals(inv.owner().asInternalName())
+                                && "getGameTimeDeltaPartialTick".equals(inv.name().stringValue())
+                                && "(Z)F".equals(inv.typeSymbol().descriptorString())) {
+                            prepared = true;
+                            int partialSlot = code.allocateLocal(TypeKind.FLOAT);
+                            code.with(e);
+                            code.dup();
+                            code.fstore(partialSlot);
+                            emitFishingPrepareFrame(code, fm, partialSlot);
+                            return;
+                        }
+                        if (e instanceof InvokeInstruction inv
+                                && inv.opcode() == Opcode.INVOKESTATIC
+                                && fm.managerInternal.equals(inv.owner().asInternalName())
+                                && fm.isFightingNoArgMethod.equals(inv.name().stringValue())
+                                && "()Z".equals(inv.typeSymbol().descriptorString())) {
+                            Label keepOrig = code.newLabel();
+                            code.with(e);
+                            code.invokestatic(CD_FISHING_HOOK, "shouldSuppressVanillaFightHint",
+                                    MethodTypeDesc.of(CD_boolean));
+                            code.ifeq(keepOrig);
+                            code.pop();
+                            code.iconst_0();
+                            code.labelBinding(keepOrig);
+                            return;
+                        }
+                        if (e instanceof InvokeInstruction inv
+                                && inv.opcode() == Opcode.INVOKESTATIC
+                                && fm.cdTextHelper.equals(inv.owner().asSymbol())
+                                && fm.centeredTextMethod.equals(inv.name().stringValue())
+                                && "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/network/chat/Component;III)V"
+                                        .equals(inv.typeSymbol().descriptorString())) {
+                            int argbSlot = code.allocateLocal(TypeKind.INT);
+                            code.istore(argbSlot);
+                            code.invokestatic(CD_FISHING_HOOK, "adjustVanillaToastY",
+                                    MethodTypeDesc.of(CD_int, CD_int));
+                            code.iload(argbSlot);
+                            code.with(e);
+                            return;
+                        }
+                        if (prepared
+                                && e instanceof java.lang.classfile.instruction.ReturnInstruction ri
+                                && ri.opcode() == Opcode.RETURN) {
+                            emitFishingDrawBuffers(code, fm);
+                            code.with(e);
+                            return;
+                        }
+                        code.with(e);
+                    }
+                })));
+                return;
+            }
+
+            cb.with(ce);
+        });
+    }
+
+    private static void emitFishingPrepareFrame(
+            CodeBuilder code,
+            Mapper.FishingMappings fm,
+            int partialSlot) {
+        int mcSlot = code.allocateLocal(TypeKind.REFERENCE);
+        int plSlot = code.allocateLocal(TypeKind.REFERENCE);
+        int bobberSlot = code.allocateLocal(TypeKind.REFERENCE);
+        int hookIdSlot = code.allocateLocal(TypeKind.INT);
+        int entrySlot = code.allocateLocal(TypeKind.REFERENCE);
+        int pktSlot = code.allocateLocal(TypeKind.REFERENCE);
+        int guiWSlot = code.allocateLocal(TypeKind.INT);
+        int guiHSlot = code.allocateLocal(TypeKind.INT);
+        int optsSlot = code.allocateLocal(TypeKind.REFERENCE);
+        int keysSlot = code.allocateLocal(TypeKind.INT);
+        int cutSlot = code.allocateLocal(TypeKind.INT);
+        int pulseSlot = code.allocateLocal(TypeKind.FLOAT);
+
+        Label disabledLbl = code.newLabel();
+        Label clearLbl = code.newLabel();
+        Label doneLbl = code.newLabel();
+        Label anyEnabledLbl = code.newLabel();
+
+        // Check if either Fishing HUD or Radar is active
+        code.invokestatic(CD_FISHING_HOOK, "isMinigameEnabled", MethodTypeDesc.of(CD_boolean));
+        code.ifne(anyEnabledLbl);
+        code.invokestatic(CD_FISHING_HOOK, "isRadarEnabled", MethodTypeDesc.of(CD_boolean));
+        code.ifeq(disabledLbl);
+        code.labelBinding(anyEnabledLbl);
+
+        code.invokestatic(CD_MC, "getInstance", MethodTypeDesc.of(CD_MC));
+        code.astore(mcSlot);
+        code.aload(mcSlot);
+        code.ifnull(clearLbl);
+        code.aload(mcSlot);
+        code.getfield(CD_MC, "player", CD_LOCAL_PLAYER);
+        code.astore(plSlot);
+        code.aload(plSlot);
+        code.ifnull(clearLbl);
+
+        code.aload(0);
+        code.invokevirtual(CD_GUI, "guiWidth", MethodTypeDesc.of(CD_int));
+        code.istore(guiWSlot);
+        code.aload(0);
+        code.invokevirtual(CD_GUI, "guiHeight", MethodTypeDesc.of(CD_int));
+        code.istore(guiHSlot);
+
+        code.aload(plSlot);
+        code.getfield(CD_PLAYER, "fishing", CD_FISHING_BOBBER);
+        code.astore(bobberSlot);
+        code.aload(bobberSlot);
+        code.ifnull(clearLbl);
+
+        code.aload(bobberSlot);
+        code.invokevirtual(CD_FISHING_BOBBER, "getId", MethodTypeDesc.of(CD_int));
+        code.istore(hookIdSlot);
+
+        code.iload(hookIdSlot);
+        code.invokestatic(fm.cdManager, fm.getEntryByIdMethod, MethodTypeDesc.of(fm.cdEntry, CD_int));
+        code.astore(entrySlot);
+        code.aload(entrySlot);
+        code.ifnull(clearLbl);
+
+        code.aload(entrySlot);
+        code.getfield(fm.cdEntry, fm.entryPacketField, fm.cdStatePacket);
+        code.astore(pktSlot);
+        code.aload(pktSlot);
+        code.ifnull(clearLbl);
+
+        // Compute 0ms clientKeysMask from mc.options (1=A, 2=D, 4=S)
+        code.iconst_0();
+        code.istore(keysSlot);
+        code.aload(mcSlot);
+        code.getfield(CD_MC, "options", CD_OPTIONS);
+        code.astore(optsSlot);
+        code.aload(optsSlot);
+        Label afterKeysLbl = code.newLabel();
+        code.ifnull(afterKeysLbl);
+
+        Label noLeft = code.newLabel();
+        code.aload(optsSlot);
+        code.getfield(CD_OPTIONS, "keyLeft", CD_KEY_MAPPING);
+        code.invokevirtual(CD_KEY_MAPPING, "isDown", MethodTypeDesc.of(CD_boolean));
+        code.ifeq(noLeft);
+        code.iload(keysSlot);
+        code.iconst_1();
+        code.ior();
+        code.istore(keysSlot);
+        code.labelBinding(noLeft);
+
+        Label noRight = code.newLabel();
+        code.aload(optsSlot);
+        code.getfield(CD_OPTIONS, "keyRight", CD_KEY_MAPPING);
+        code.invokevirtual(CD_KEY_MAPPING, "isDown", MethodTypeDesc.of(CD_boolean));
+        code.ifeq(noRight);
+        code.iload(keysSlot);
+        code.iconst_2();
+        code.ior();
+        code.istore(keysSlot);
+        code.labelBinding(noRight);
+
+        Label noDown = code.newLabel();
+        code.aload(optsSlot);
+        code.getfield(CD_OPTIONS, "keyDown", CD_KEY_MAPPING);
+        code.invokevirtual(CD_KEY_MAPPING, "isDown", MethodTypeDesc.of(CD_boolean));
+        code.ifeq(noDown);
+        code.iload(keysSlot);
+        code.iconst_4();
+        code.ior();
+        code.istore(keysSlot);
+        code.labelBinding(noDown);
+        code.labelBinding(afterKeysLbl);
+
+        if (fm.entryNibblePulseMethod != null) {
+            code.aload(entrySlot);
+            code.fload(partialSlot);
+            code.invokevirtual(fm.cdEntry, fm.entryNibblePulseMethod, MethodTypeDesc.of(CD_float, CD_float));
+            code.fstore(pulseSlot);
+        } else {
+            code.fconst_0();
+            code.fstore(pulseSlot);
+        }
+
+        if (fm.cutHoldTicksField != null) {
+            code.getstatic(fm.cdManager, fm.cutHoldTicksField, CD_int);
+            code.istore(cutSlot);
+        } else {
+            code.iconst_0();
+            code.istore(cutSlot);
+        }
+
+        // Call FishingHudHook.prepareFrame(...)
+        code.iload(guiWSlot);
+        code.iload(guiHSlot);
+        code.iload(hookIdSlot);
+        code.aload(pktSlot);
+        code.invokevirtual(fm.cdStatePacket, "phase", MethodTypeDesc.of(fm.cdPhaseEnum));
+        code.invokevirtual(CD_ENUM, "ordinal", MethodTypeDesc.of(CD_int));
+        code.aload(pktSlot);
+        code.invokevirtual(fm.cdStatePacket, "mode", MethodTypeDesc.of(fm.cdModeEnum));
+        code.invokevirtual(CD_ENUM, "ordinal", MethodTypeDesc.of(CD_int));
+        code.aload(pktSlot);
+        code.invokevirtual(fm.cdStatePacket, "run", MethodTypeDesc.of(fm.cdRunEnum));
+        code.invokevirtual(CD_ENUM, "ordinal", MethodTypeDesc.of(CD_int));
+        code.aload(pktSlot);
+        code.invokevirtual(fm.cdStatePacket, "tension", MethodTypeDesc.of(CD_float));
+        code.aload(pktSlot);
+        code.invokevirtual(fm.cdStatePacket, "strain", MethodTypeDesc.of(CD_float));
+        code.aload(pktSlot);
+        code.invokevirtual(fm.cdStatePacket, "stamina", MethodTypeDesc.of(CD_float));
+        code.aload(pktSlot);
+        code.invokevirtual(fm.cdStatePacket, "x", MethodTypeDesc.of(CD_double));
+        code.aload(plSlot);
+        code.invokevirtual(CD_LOCAL_PLAYER, "getX", MethodTypeDesc.of(CD_double));
+        code.dsub();
+        code.aload(pktSlot);
+        code.invokevirtual(fm.cdStatePacket, "z", MethodTypeDesc.of(CD_double));
+        code.aload(plSlot);
+        code.invokevirtual(CD_LOCAL_PLAYER, "getZ", MethodTypeDesc.of(CD_double));
+        code.dsub();
+        code.invokestatic(CD_MATH, "hypot", MethodTypeDesc.of(CD_double, CD_double, CD_double));
+        code.iload(keysSlot);
+        code.aload(pktSlot);
+        code.invokevirtual(fm.cdStatePacket, "pulls", MethodTypeDesc.of(CD_int));
+        code.aload(pktSlot);
+        code.invokevirtual(fm.cdStatePacket, "nibbles", MethodTypeDesc.of(CD_int));
+        code.fload(pulseSlot);
+        code.iload(cutSlot);
+        code.fload(partialSlot);
+        code.invokestatic(CD_FISHING_HOOK, "prepareFrame",
+                MethodTypeDesc.of(CD_int,
+                        CD_int, CD_int, CD_int, CD_int, CD_int, CD_int,
+                        CD_float, CD_float, CD_float, CD_double,
+                        CD_int, CD_int, CD_int, CD_float, CD_int, CD_float));
+        code.pop();
+        code.goto_(doneLbl);
+
+        code.labelBinding(disabledLbl);
+        code.invokestatic(CD_FISHING_HOOK, "reset", MethodTypeDesc.of(CD_void));
+        code.goto_(doneLbl);
+
+        code.labelBinding(clearLbl);
+        code.iconst_0();
+        code.iconst_0();
+        code.iconst_m1();
+        code.iconst_m1();
+        code.iconst_0();
+        code.iconst_0();
+        code.fconst_0();
+        code.fconst_0();
+        code.fconst_0();
+        code.dconst_0();
+        code.iconst_0();
+        code.iconst_0();
+        code.iconst_0();
+        code.fconst_0();
+        code.iconst_0();
+        code.fload(partialSlot);
+        code.invokestatic(CD_FISHING_HOOK, "prepareFrame",
+                MethodTypeDesc.of(CD_int,
+                        CD_int, CD_int, CD_int, CD_int, CD_int, CD_int,
+                        CD_float, CD_float, CD_float, CD_double,
+                        CD_int, CD_int, CD_int, CD_float, CD_int, CD_float));
+        code.pop();
+
+        code.labelBinding(doneLbl);
+    }
+
+    private static void emitFishingDrawBuffers(CodeBuilder code, Mapper.FishingMappings fm) {
+        int rectCntSlot = code.allocateLocal(TypeKind.INT);
+        int rectBufSlot = code.allocateLocal(TypeKind.REFERENCE);
+        int textCntSlot = code.allocateLocal(TypeKind.INT);
+        int textStrSlot = code.allocateLocal(TypeKind.REFERENCE);
+        int textDataSlot = code.allocateLocal(TypeKind.REFERENCE);
+        int idxSlot = code.allocateLocal(TypeKind.INT);
+        int baseSlot = code.allocateLocal(TypeKind.INT);
+
+        Label endAll = code.newLabel();
+        Label drawTexts = code.newLabel();
+
+        code.invokestatic(CD_FISHING_HOOK, "isActive", MethodTypeDesc.of(CD_boolean));
+        code.ifeq(endAll);
+
+        code.invokestatic(CD_FISHING_HOOK, "getRectCount", MethodTypeDesc.of(CD_int));
+        code.istore(rectCntSlot);
+        code.iload(rectCntSlot);
+        code.ifle(drawTexts);
+
+        code.invokestatic(CD_FISHING_HOOK, "getRectBuffer", MethodTypeDesc.of(CD_int.arrayType()));
+        code.astore(rectBufSlot);
+        code.iconst_0();
+        code.istore(idxSlot);
+
+        Label rLoop = code.newLabel();
+        code.labelBinding(rLoop);
+        code.iload(idxSlot);
+        code.iload(rectCntSlot);
+        code.if_icmpge(drawTexts);
+
+        code.iload(idxSlot);
+        code.iconst_5();
+        code.imul();
+        code.istore(baseSlot);
+
+        code.aload(0);
+        code.aload(rectBufSlot);
+        code.iload(baseSlot);
+        code.iaload();
+        code.aload(rectBufSlot);
+        code.iload(baseSlot);
+        code.iconst_1();
+        code.iadd();
+        code.iaload();
+        code.aload(rectBufSlot);
+        code.iload(baseSlot);
+        code.iconst_2();
+        code.iadd();
+        code.iaload();
+        code.aload(rectBufSlot);
+        code.iload(baseSlot);
+        code.iconst_3();
+        code.iadd();
+        code.iaload();
+        code.aload(rectBufSlot);
+        code.iload(baseSlot);
+        code.iconst_4();
+        code.iadd();
+        code.iaload();
+        code.invokevirtual(CD_GUI, "fill",
+                MethodTypeDesc.of(CD_void, CD_int, CD_int, CD_int, CD_int, CD_int));
+
+        code.iinc(idxSlot, 1);
+        code.goto_(rLoop);
+
+        code.labelBinding(drawTexts);
+        code.invokestatic(CD_FISHING_HOOK, "getTextCount", MethodTypeDesc.of(CD_int));
+        code.istore(textCntSlot);
+        code.iload(textCntSlot);
+        code.ifle(endAll);
+
+        code.invokestatic(CD_FISHING_HOOK, "getTextStrings", MethodTypeDesc.of(CD_String.arrayType()));
+        code.astore(textStrSlot);
+        code.invokestatic(CD_FISHING_HOOK, "getTextData", MethodTypeDesc.of(CD_int.arrayType()));
+        code.astore(textDataSlot);
+        code.iconst_0();
+        code.istore(idxSlot);
+
+        Label tLoop = code.newLabel();
+        code.labelBinding(tLoop);
+        code.iload(idxSlot);
+        code.iload(textCntSlot);
+        code.if_icmpge(endAll);
+
+        code.iload(idxSlot);
+        code.iconst_3();
+        code.imul();
+        code.istore(baseSlot);
+
+        code.aload(0);
+        code.aload(textStrSlot);
+        code.iload(idxSlot);
+        code.aaload();
+        code.invokestatic(CD_COMPONENT, "literal",
+                MethodTypeDesc.of(CD_MUTABLE_COMP, CD_String), true);
+        code.aload(textDataSlot);
+        code.iload(baseSlot);
+        code.iaload();
+        code.aload(textDataSlot);
+        code.iload(baseSlot);
+        code.iconst_1();
+        code.iadd();
+        code.iaload();
+        code.aload(textDataSlot);
+        code.iload(baseSlot);
+        code.iconst_2();
+        code.iadd();
+        code.iaload();
+        code.invokestatic(fm.cdTextHelper, fm.centeredTextMethod,
+                MethodTypeDesc.of(CD_void, CD_GUI, CD_COMPONENT, CD_int, CD_int, CD_int));
+
+        code.iinc(idxSlot, 1);
+        code.goto_(tLoop);
+
+        code.labelBinding(endAll);
     }
 
     public static byte[] transformBlockBehaviour(byte[] classBytes, ClassFile cf, Mapper.Mappings m) {

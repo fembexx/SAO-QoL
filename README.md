@@ -1,6 +1,6 @@
 # SAO Quality of Life Tool
 
-A standalone companion tool for **Sword Art Offline** (NeoForge 26.2) that adds QoL upgrades for **Painting**, **Blacksmithing**, and **3D Item Inspection**—without putting anything in your `mods/` folder.
+A standalone companion tool for **Sword Art Offline** (NeoForge 26.2) that adds QoL upgrades for **Painting**, **Blacksmithing**, **Fishing**, and **3D Item Inspection**—without putting anything in your `mods/` folder.
 
 ## Features
 
@@ -10,6 +10,9 @@ A standalone companion tool for **Sword Art Offline** (NeoForge 26.2) that adds 
 - **Blacksmithing**
   - **Deep Zoom** (`Scroll` / `+` `-`), **360° Right-Drag Orbit** (`Shift + Right-Drag` to pan), and **3D Anvil Weapon Inspect** (`F` for CS:GO showcase).
   - **Blade Overlay *(Work in Progress)*:** Paste JSON from [sao.trashwiki.com/blade-designer](https://sao.trashwiki.com/blade-designer/) for an anvil blueprint guide and step checklist.
+- **Fishing**
+  - **A / S / D Minigame HUD:** Interactive Aincrad fish battle lane above the hotbar with live reel distance and directional counter-key prompts (`Fish Left -> Hold D`, `Fish Right -> Hold A`, `Away / Tired -> Hold S`), plus customizable HUD scale and vertical offset.
+  - **Bite & Approach Radar:** Holographic bobber radar showing approaching fish, nibble pips, and an instant **HOOK NOW!** alert when a fish bites.
 - **Misc**
   - **Inventory 3D Inspect:** Adds an **Inspect** button above **Give** in the SAO Items menu for full-screen CS:GO-style 3D item inspection.
   - **Weapon 3D Preview:** Paste a `.blade.json` blueprint and click **Show Weapon In-Game** to preview custom weapons in 3D before forging.

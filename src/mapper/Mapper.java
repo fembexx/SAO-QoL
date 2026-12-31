@@ -93,6 +93,7 @@ public final class Mapper {
         public final String docColorsMethod;
         public final BlacksmithMappings blacksmith;
         public final MenuInspectMappings menuInspect;
+        public final FishingMappings fishing;
 
         public Mappings(
                 String cameraInternal,
@@ -136,7 +137,8 @@ public final class Mapper {
                 String docHeightMethod,
                 String docColorsMethod,
                 BlacksmithMappings blacksmith,
-                MenuInspectMappings menuInspect) {
+                MenuInspectMappings menuInspect,
+                FishingMappings fishing) {
             this.cameraInternal = cameraInternal;
             this.screenInternal = screenInternal;
             this.easelRendererInternal = easelRendererInternal;
@@ -179,6 +181,7 @@ public final class Mapper {
             this.docColorsMethod = docColorsMethod;
             this.blacksmith = blacksmith;
             this.menuInspect = menuInspect;
+            this.fishing = fishing;
         }
 
         public String toSummaryString() {
@@ -201,7 +204,75 @@ public final class Mapper {
                     + (menuInspect != null
                             ? " menuScreen=" + menuInspect.menuScreenInternal
                                     + " itemsPanel=" + menuInspect.itemsPanelInternal
-                            : " menu=none");
+                            : " menu=none")
+                    + (fishing != null
+                            ? " fishMgr=" + fishing.managerInternal
+                                    + " fishHud=" + fishing.hudRenderMethod
+                                    + " fishPkt=" + fishing.cdStatePacket.displayName()
+                            : " fish=none");
+        }
+    }
+
+    public static final class FishingMappings {
+        public final String managerInternal;
+        public final ClassDesc cdManager;
+        public final String hudRenderMethod;
+        public final String isFightingNoArgMethod;
+        public final String getEntryByIdMethod;
+        public final String cutHoldTicksField;
+        public final String onEventPacketMethod;
+        public final String eventPacketInternal;
+        public final ClassDesc cdEventPacket;
+        public final ClassDesc cdEventKindEnum;
+        public final ClassDesc cdEntry;
+        public final String entryPacketField;
+        public final String entryNibblePulseMethod;
+        public final ClassDesc cdStatePacket;
+        public final ClassDesc cdPhaseEnum;
+        public final ClassDesc cdModeEnum;
+        public final ClassDesc cdRunEnum;
+        public final ClassDesc cdTextHelper;
+        public final String centeredTextMethod;
+
+        public FishingMappings(
+                String managerInternal,
+                ClassDesc cdManager,
+                String hudRenderMethod,
+                String isFightingNoArgMethod,
+                String getEntryByIdMethod,
+                String cutHoldTicksField,
+                String onEventPacketMethod,
+                String eventPacketInternal,
+                ClassDesc cdEventPacket,
+                ClassDesc cdEventKindEnum,
+                ClassDesc cdEntry,
+                String entryPacketField,
+                String entryNibblePulseMethod,
+                ClassDesc cdStatePacket,
+                ClassDesc cdPhaseEnum,
+                ClassDesc cdModeEnum,
+                ClassDesc cdRunEnum,
+                ClassDesc cdTextHelper,
+                String centeredTextMethod) {
+            this.managerInternal = managerInternal;
+            this.cdManager = cdManager;
+            this.hudRenderMethod = hudRenderMethod;
+            this.isFightingNoArgMethod = isFightingNoArgMethod;
+            this.getEntryByIdMethod = getEntryByIdMethod;
+            this.cutHoldTicksField = cutHoldTicksField;
+            this.onEventPacketMethod = onEventPacketMethod;
+            this.eventPacketInternal = eventPacketInternal;
+            this.cdEventPacket = cdEventPacket;
+            this.cdEventKindEnum = cdEventKindEnum;
+            this.cdEntry = cdEntry;
+            this.entryPacketField = entryPacketField;
+            this.entryNibblePulseMethod = entryNibblePulseMethod;
+            this.cdStatePacket = cdStatePacket;
+            this.cdPhaseEnum = cdPhaseEnum;
+            this.cdModeEnum = cdModeEnum;
+            this.cdRunEnum = cdRunEnum;
+            this.cdTextHelper = cdTextHelper;
+            this.centeredTextMethod = centeredTextMethod;
         }
     }
 
@@ -923,6 +994,7 @@ public final class Mapper {
         ClassDesc cdEaselBlock = easelBlockInternal != null ? ClassDesc.ofInternalName(easelBlockInternal) : null;
         BlacksmithMappings blacksmith = resolveBlacksmithMappings(cf, classResources, reader);
         MenuInspectMappings menuInspect = resolveMenuInspectMappings(cf, classResources, reader);
+        FishingMappings fishing = resolveFishingMappings(cf, classResources, reader);
 
         return new Mappings(
                 cameraInternal,
@@ -966,7 +1038,8 @@ public final class Mapper {
                 docHeightMethod,
                 docColorsMethod,
                 blacksmith,
-                menuInspect);
+                menuInspect,
+                fishing);
     }
 
     private static MenuInspectMappings resolveMenuInspectMappings(
@@ -1280,6 +1353,297 @@ public final class Mapper {
                     soundClickMethod,
                     soundBackMethod,
                     soundCenteredTextMethod);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static FishingMappings resolveFishingMappings(
+            ClassFile cf,
+            List<String> classResources,
+            Function<String, byte[]> reader) {
+        if (classResources == null) {
+            return null;
+        }
+        try {
+            ClassModel mgrModel = null;
+            for (String res : classResources) {
+                if (res.contains("$")) {
+                    continue;
+                }
+                byte[] bytes = reader.apply(res);
+                if (bytes == null) {
+                    continue;
+                }
+                ClassModel cm = cf.parse(bytes);
+                boolean hasMovement = false;
+                boolean hasGuiLayers = false;
+                boolean hasFishingHook = false;
+                for (MethodModel mm : cm.methods()) {
+                    String mName = mm.methodName().stringValue();
+                    String desc = mm.methodTypeSymbol().descriptorString();
+                    if ("onMovementInput".equals(mName)
+                            && "(Lnet/neoforged/neoforge/client/event/MovementInputUpdateEvent;)V".equals(desc)) {
+                        hasMovement = true;
+                    } else if ("registerGuiLayers".equals(mName)
+                            && "(Lnet/neoforged/neoforge/client/event/RegisterGuiLayersEvent;)V".equals(desc)) {
+                        hasGuiLayers = true;
+                    } else if (desc.contains("net/minecraft/world/entity/projectile/FishingHook")) {
+                        hasFishingHook = true;
+                    }
+                    if (!hasFishingHook && mm.code().isPresent()) {
+                        for (CodeElement ce : mm.code().get()) {
+                            if (ce instanceof FieldInstruction fi
+                                    && "net/minecraft/world/entity/projectile/FishingHook"
+                                            .equals(fi.typeSymbol().descriptorString().replaceFirst("^L|;$", ""))) {
+                                hasFishingHook = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (hasMovement && hasGuiLayers && hasFishingHook) {
+                    mgrModel = cm;
+                    break;
+                }
+            }
+            if (mgrModel == null) {
+                return null;
+            }
+
+            String managerInternal = mgrModel.thisClass().asInternalName();
+            ClassDesc cdManager = ClassDesc.ofInternalName(managerInternal);
+            String entryPrefix = "L" + managerInternal + "$";
+
+            String hudRenderMethod = null;
+            String isFightingNoArgMethod = null;
+            String getEntryByIdMethod = null;
+            String cutHoldTicksField = null;
+            String onEventPacketMethod = null;
+            String eventPacketInternal = null;
+            ClassDesc cdEventPacket = null;
+            ClassDesc cdEventKindEnum = null;
+            ClassDesc cdEntry = null;
+            ClassDesc cdTextHelper = null;
+            String centeredTextMethod = null;
+
+            for (MethodModel mm : mgrModel.methods()) {
+                String mName = mm.methodName().stringValue();
+                String desc = mm.methodTypeSymbol().descriptorString();
+                int flags = mm.flags().flagsMask();
+                boolean isStatic = (flags & ClassFile.ACC_STATIC) != 0;
+                boolean isPublic = (flags & ClassFile.ACC_PUBLIC) != 0;
+
+                if (isStatic
+                        && "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/DeltaTracker;)V"
+                                .equals(desc)) {
+                    hudRenderMethod = mName;
+                    if (mm.code().isPresent()) {
+                        String lastStaticIntField = null;
+                        for (CodeElement ce : mm.code().get()) {
+                            if (ce instanceof InvokeInstruction inv
+                                    && inv.opcode() == Opcode.INVOKESTATIC) {
+                                String iOwner = inv.owner().asInternalName();
+                                String iDesc = inv.typeSymbol().descriptorString();
+                                if (isFightingNoArgMethod == null
+                                        && managerInternal.equals(iOwner)
+                                        && "()Z".equals(iDesc)) {
+                                    isFightingNoArgMethod = inv.name().stringValue();
+                                } else if (centeredTextMethod == null
+                                        && "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/network/chat/Component;III)V"
+                                                .equals(iDesc)) {
+                                    cdTextHelper = ClassDesc.ofInternalName(iOwner);
+                                    centeredTextMethod = inv.name().stringValue();
+                                }
+                            } else if (ce instanceof FieldInstruction fi
+                                    && fi.opcode() == Opcode.GETSTATIC
+                                    && managerInternal.equals(fi.owner().asInternalName())
+                                    && "I".equals(fi.typeSymbol().descriptorString())) {
+                                lastStaticIntField = fi.name().stringValue();
+                            } else if (cutHoldTicksField == null
+                                    && lastStaticIntField != null
+                                    && ce instanceof ConstantInstruction ci
+                                    && ci.constantValue() instanceof Float f
+                                    && Math.abs(f - 16.0f) < 0.001f) {
+                                cutHoldTicksField = lastStaticIntField;
+                            }
+                        }
+                    }
+                } else if (isPublic && isStatic
+                        && desc.startsWith("(I)" + entryPrefix)
+                        && desc.endsWith(";")) {
+                    getEntryByIdMethod = mName;
+                    cdEntry = mm.methodTypeSymbol().returnType();
+                } else if (isStatic && !isPublic
+                        && mm.methodTypeSymbol().parameterCount() == 1
+                        && desc.startsWith("(L" + SAO_PKG_PREFIX)
+                        && desc.endsWith(";)V")
+                        && mm.code().isPresent()) {
+                    String paramDesc = mm.methodTypeSymbol().parameterType(0).descriptorString();
+                    String paramInternal = paramDesc.substring(1, paramDesc.length() - 1);
+                    boolean sawAngler = false;
+                    boolean sawKind = false;
+                    ClassDesc foundKind = null;
+                    for (CodeElement ce : mm.code().get()) {
+                        if (ce instanceof InvokeInstruction inv
+                                && paramInternal.equals(inv.owner().asInternalName())) {
+                            String invName = inv.name().stringValue();
+                            if ("angler".equals(invName) && "()I".equals(inv.typeSymbol().descriptorString())) {
+                                sawAngler = true;
+                            } else if ("kind".equals(invName)
+                                    && inv.typeSymbol().parameterCount() == 0) {
+                                sawKind = true;
+                                foundKind = inv.typeSymbol().returnType();
+                            }
+                        }
+                    }
+                    if (sawAngler && sawKind && foundKind != null) {
+                        onEventPacketMethod = mName;
+                        eventPacketInternal = paramInternal;
+                        cdEventPacket = mm.methodTypeSymbol().parameterType(0);
+                        cdEventKindEnum = foundKind;
+                    }
+                }
+            }
+
+            if (hudRenderMethod == null
+                    || isFightingNoArgMethod == null
+                    || getEntryByIdMethod == null
+                    || cdEntry == null
+                    || cdTextHelper == null
+                    || centeredTextMethod == null) {
+                return null;
+            }
+
+            String entryInternal = cdEntry.descriptorString();
+            entryInternal = entryInternal.substring(1, entryInternal.length() - 1);
+            byte[] entryBytes = reader.apply(entryInternal + ".class");
+            if (entryBytes == null) {
+                return null;
+            }
+            ClassModel entryModel = cf.parse(entryBytes);
+
+            String entryPacketField = null;
+            ClassDesc cdStatePacket = null;
+            String entryNibblePulseMethod = null;
+
+            for (var fm : entryModel.fields()) {
+                String fd = fm.fieldTypeSymbol().descriptorString();
+                if ((fm.flags().flagsMask() & ClassFile.ACC_STATIC) == 0
+                        && fd.startsWith("L" + SAO_PKG_PREFIX)
+                        && fd.endsWith(";")) {
+                    String candInternal = fd.substring(1, fd.length() - 1);
+                    byte[] candBytes = reader.apply(candInternal + ".class");
+                    if (candBytes == null) {
+                        continue;
+                    }
+                    ClassModel candModel = cf.parse(candBytes);
+                    boolean hasTension = false;
+                    boolean hasStrain = false;
+                    boolean hasStamina = false;
+                    for (MethodModel cm : candModel.methods()) {
+                        String mn = cm.methodName().stringValue();
+                        String md = cm.methodTypeSymbol().descriptorString();
+                        if ("tension".equals(mn) && "()F".equals(md)) hasTension = true;
+                        else if ("strain".equals(mn) && "()F".equals(md)) hasStrain = true;
+                        else if ("stamina".equals(mn) && "()F".equals(md)) hasStamina = true;
+                    }
+                    if (hasTension && hasStrain && hasStamina) {
+                        entryPacketField = fm.fieldName().stringValue();
+                        cdStatePacket = fm.fieldTypeSymbol();
+                        break;
+                    }
+                }
+            }
+            if (entryPacketField == null || cdStatePacket == null) {
+                return null;
+            }
+
+            for (MethodModel em : entryModel.methods()) {
+                if ((em.flags().flagsMask() & ClassFile.ACC_STATIC) == 0
+                        && "(F)F".equals(em.methodTypeSymbol().descriptorString())
+                        && em.code().isPresent()) {
+                    for (CodeElement ce : em.code().get()) {
+                        if (ce instanceof ConstantInstruction ci
+                                && ci.constantValue() instanceof Float f
+                                && Math.abs(f - (float) Math.PI) < 0.01f) {
+                            entryNibblePulseMethod = em.methodName().stringValue();
+                            break;
+                        }
+                    }
+                    if (entryNibblePulseMethod != null) {
+                        break;
+                    }
+                }
+            }
+
+            String pktDesc = cdStatePacket.descriptorString();
+            String pktInternal = pktDesc.substring(1, pktDesc.length() - 1);
+            byte[] pktBytes = reader.apply(pktInternal + ".class");
+            if (pktBytes == null) {
+                return null;
+            }
+            ClassModel pktModel = cf.parse(pktBytes);
+            ClassDesc cdPhaseEnum = null;
+            ClassDesc cdModeEnum = null;
+            ClassDesc cdRunEnum = null;
+            for (MethodModel pm : pktModel.methods()) {
+                String mn = pm.methodName().stringValue();
+                if (pm.methodTypeSymbol().parameterCount() != 0) {
+                    continue;
+                }
+                if ("phase".equals(mn)) cdPhaseEnum = pm.methodTypeSymbol().returnType();
+                else if ("mode".equals(mn)) cdModeEnum = pm.methodTypeSymbol().returnType();
+                else if ("run".equals(mn)) cdRunEnum = pm.methodTypeSymbol().returnType();
+            }
+            if (cdPhaseEnum == null || cdModeEnum == null || cdRunEnum == null) {
+                return null;
+            }
+
+            // Double-check event packet record has hook()I, angler()I, rank()I
+            if (eventPacketInternal != null) {
+                byte[] evBytes = reader.apply(eventPacketInternal + ".class");
+                if (evBytes != null) {
+                    ClassModel evModel = cf.parse(evBytes);
+                    boolean hasHook = false;
+                    boolean hasAngler = false;
+                    boolean hasRank = false;
+                    for (MethodModel em : evModel.methods()) {
+                        String mn = em.methodName().stringValue();
+                        String md = em.methodTypeSymbol().descriptorString();
+                        if ("hook".equals(mn) && "()I".equals(md)) hasHook = true;
+                        else if ("angler".equals(mn) && "()I".equals(md)) hasAngler = true;
+                        else if ("rank".equals(mn) && "()I".equals(md)) hasRank = true;
+                    }
+                    if (!hasHook || !hasAngler || !hasRank) {
+                        onEventPacketMethod = null;
+                        eventPacketInternal = null;
+                        cdEventPacket = null;
+                        cdEventKindEnum = null;
+                    }
+                }
+            }
+
+            return new FishingMappings(
+                    managerInternal,
+                    cdManager,
+                    hudRenderMethod,
+                    isFightingNoArgMethod,
+                    getEntryByIdMethod,
+                    cutHoldTicksField,
+                    onEventPacketMethod,
+                    eventPacketInternal,
+                    cdEventPacket,
+                    cdEventKindEnum,
+                    cdEntry,
+                    entryPacketField,
+                    entryNibblePulseMethod,
+                    cdStatePacket,
+                    cdPhaseEnum,
+                    cdModeEnum,
+                    cdRunEnum,
+                    cdTextHelper,
+                    centeredTextMethod);
         } catch (Throwable ignored) {
             return null;
         }

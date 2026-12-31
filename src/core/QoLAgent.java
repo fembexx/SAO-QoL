@@ -125,6 +125,7 @@ public final class QoLAgent {
             writeResourceToJar(jos, "blacksmithing/AnvilInspectHook.class");
             writeResourceToJar(jos, "misc/MenuInspectExtents.class");
             writeResourceToJar(jos, "misc/MenuInspectHook.class");
+            writeResourceToJar(jos, "fishing/FishingHudHook.class");
         }
         return tempHookJar.toFile();
     }

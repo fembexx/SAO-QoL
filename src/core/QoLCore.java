@@ -40,6 +40,7 @@ public final class QoLCore {
         ensureClassBootstrapped(inst, "blacksmithing.AnvilInspectHook", "/blacksmithing/AnvilInspectHook.class", "Painting-anvilhook-cls-");
         ensureClassBootstrapped(inst, "misc.MenuInspectExtents", "/misc/MenuInspectExtents.class", "Painting-menuextents-cls-");
         ensureClassBootstrapped(inst, "misc.MenuInspectHook", "/misc/MenuInspectHook.class", "Painting-menuinspect-cls-");
+        ensureClassBootstrapped(inst, "fishing.FishingHudHook", "/fishing/FishingHudHook.class", "Painting-fishhook-cls-");
         redefineLoadedAppAgentIfPossible(inst);
 
         URL selfUrl = QoLCore.class.getProtectionDomain().getCodeSource().getLocation();
