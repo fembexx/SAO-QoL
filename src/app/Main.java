@@ -92,7 +92,7 @@ public final class Main {
         return Preferences.userRoot().node("/painting");
     }
 
-    private static final String APP_VERSION = "0.6.1";
+    private static final String APP_VERSION = "0.6.2";
     private static final String GITHUB_REPO_DISPLAY = "github.com/fembexx/SAO-QoL";
     private static final String GITHUB_REPO_URL = "https://github.com/fembexx/SAO-QoL";
     private static final String PAINTING_SITE_DISPLAY = "sao.trashwiki.com/painting/";
