@@ -45,6 +45,7 @@ A standalone companion tool for **Sword Art Offline** (NeoForge 26.2) that adds 
 - **Blade Designer *(WIP)*:** https://sao.trashwiki.com/blade-designer/
 - **Community Discord:** https://discord.gg/vg96GHMRev
 - **Releases & Updates:** https://github.com/fembexx/SAO-QoL/releases
+- **YT Vid:** https://youtu.be/BaKE_51nEX4
 
 ## Build from Source
 
