@@ -113,6 +113,7 @@ public final class QoLAgent {
         tempHookJar.toFile().deleteOnExit();
         try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(tempHookJar))) {
             writeResourceToJar(jos, "painting/PaintingHook.class");
+            writeResourceToJar(jos, "painting/PaintingColorCheck.class");
             writeResourceToJar(jos, "painting/PaintingOverlay.class");
             writeResourceToJar(jos, "painting/PaintingPan.class");
             writeResourceToJar(jos, "blacksmithing/BlacksmithHook.class");

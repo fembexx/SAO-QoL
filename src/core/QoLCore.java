@@ -28,6 +28,7 @@ public final class QoLCore {
 
     public void install(Instrumentation inst) throws Exception {
         ensureClassBootstrapped(inst, "painting.PaintingHook", "/painting/PaintingHook.class", "Painting-hook-cls-");
+        ensureClassBootstrapped(inst, "painting.PaintingColorCheck", "/painting/PaintingColorCheck.class", "Painting-colorchk-cls-");
         ensureClassBootstrapped(inst, "painting.PaintingOverlay", "/painting/PaintingOverlay.class", "Painting-overlay-cls-");
         ensureClassBootstrapped(inst, "painting.PaintingPan", "/painting/PaintingPan.class", "Painting-pan-cls-");
         ensureClassBootstrapped(inst, "blacksmithing.BlacksmithHook", "/blacksmithing/BlacksmithHook.class", "Painting-bshook-cls-");

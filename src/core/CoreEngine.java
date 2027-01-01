@@ -8,6 +8,7 @@ import fishing.FishingHudHook;
 import mapper.Mapper;
 import misc.MenuInspectExtents;
 import misc.MenuInspectHook;
+import painting.PaintingColorCheck;
 import painting.PaintingHook;
 import painting.PaintingOverlay;
 import painting.PaintingPan;
@@ -66,6 +67,7 @@ import static java.lang.constant.ConstantDescs.CD_void;
 public final class CoreEngine {
 
     private static final ClassDesc CD_HOOK = ClassDesc.of("painting.PaintingHook");
+    private static final ClassDesc CD_PAINT_CHECK = ClassDesc.of("painting.PaintingColorCheck");
     private static final ClassDesc CD_OVERLAY = ClassDesc.of("painting.PaintingOverlay");
     private static final ClassDesc CD_PAN = ClassDesc.of("painting.PaintingPan");
     private static final ClassDesc CD_BLACKSMITH = ClassDesc.of("blacksmithing.BlacksmithHook");
@@ -150,6 +152,7 @@ public final class CoreEngine {
         removeLegacyOrphanedTransformersBestEffort(inst);
 
         ensureClassBootstrapped(inst, "painting.PaintingHook", "/painting/PaintingHook.class", "Painting-hook-cls-");
+        ensureClassBootstrapped(inst, "painting.PaintingColorCheck", "/painting/PaintingColorCheck.class", "Painting-colorchk-cls-");
         ensureClassBootstrapped(inst, "painting.PaintingOverlay", "/painting/PaintingOverlay.class", "Painting-overlay-cls-");
         ensureClassBootstrapped(inst, "painting.PaintingPan", "/painting/PaintingPan.class", "Painting-pan-cls-");
         ensureClassBootstrapped(inst, "blacksmithing.BlacksmithHook", "/blacksmithing/BlacksmithHook.class", "Painting-bshook-cls-");
@@ -332,6 +335,14 @@ public final class CoreEngine {
         } catch (Throwable ignored) {
         }
         PaintingOverlay.clearCache();
+        try {
+            ensureClassBootstrapped(inst, "painting.PaintingColorCheck", "/painting/PaintingColorCheck.class", "Painting-colorchk-cls-");
+        } catch (Throwable ignored) {
+        }
+        try {
+            PaintingColorCheck.clearAll();
+        } catch (Throwable ignored) {
+        }
         BlacksmithOverlay.onExitAnvil();
         BlacksmithOverlay.clearCache();
         BlacksmithQuad.clearCache();
@@ -463,10 +474,16 @@ public final class CoreEngine {
                         Object tr = trField.get(info);
                         if (tr instanceof ClassFileTransformer cft) {
                             String cn = cft.getClass().getName();
+                            Class<?> enc = cft.getClass().getEnclosingClass();
+                            String en = enc != null ? enc.getName() : "";
                             if (cn.startsWith("core.CoreEngine")
                                     || cn.startsWith("core.QoLCore")
                                     || cn.startsWith("painting.CoreEngine")
-                                    || cn.startsWith("painting.PaintingCore")) {
+                                    || cn.startsWith("painting.PaintingCore")
+                                    || cn.startsWith("paintzoom.")
+                                    || en.startsWith("core.")
+                                    || en.startsWith("painting.")
+                                    || en.startsWith("paintzoom.")) {
                                 try {
                                     inst.removeTransformer(cft);
                                 } catch (Throwable ignored) {
@@ -4462,6 +4479,9 @@ public final class CoreEngine {
         if (m.cdEaselBlock == null) {
             return null;
         }
+        if (classBytesContainAscii(classBytes, "painting/PaintingOverlay")) {
+            return null;
+        }
         ClassModel cm = cf.parse(classBytes);
         return cf.transformClass(cm, (classBuilder, classElement) -> {
             if (!(classElement instanceof MethodModel mm)
@@ -4497,6 +4517,9 @@ public final class CoreEngine {
     }
 
     public static byte[] transformEaselRenderer(byte[] classBytes, ClassFile cf, Mapper.Mappings m) {
+        if (classBytesContainAscii(classBytes, "painting/PaintingOverlay")) {
+            return null;
+        }
         ClassModel cm = cf.parse(classBytes);
         return cf.transformClass(cm, (classBuilder, classElement) -> {
             if (!(classElement instanceof MethodModel mm)) {
@@ -4632,6 +4655,9 @@ public final class CoreEngine {
     }
 
     public static byte[] transformCamera(byte[] classBytes, ClassFile cf, Mapper.Mappings m) {
+        if (classBytesContainAscii(classBytes, "painting/PaintingPan")) {
+            return null;
+        }
         ClassModel cm = cf.parse(classBytes);
         return cf.transformClass(cm, (classBuilder, classElement) -> {
             if (!(classElement instanceof MethodModel mm)) {
@@ -4779,6 +4805,12 @@ public final class CoreEngine {
     }
 
     public static byte[] transformScreen(byte[] classBytes, ClassFile cf, Mapper.Mappings m) {
+        if (classBytesContainAscii(classBytes, "prepareGlowRects")) {
+            return null;
+        }
+        if (classBytesContainAscii(classBytes, "painting/PaintingOverlay")) {
+            return upgradeScreenWithGlowLoop(classBytes, cf);
+        }
         ClassModel cm = cf.parse(classBytes);
 
         ClassTransform methodTransforms = (classBuilder, classElement) -> {
@@ -4974,9 +5006,7 @@ public final class CoreEngine {
                             cb.aload(cellSlot);
                             cb.ifnull(notRight);
 
-                            cb.aload(0);
-                            cb.getfield(m.cdScreen, m.screenDocField, m.cdDoc);
-                            cb.astore(docSlot);
+                            emitLoadLiveDoc(cb, m, docSlot);
                             cb.aload(docSlot);
                             cb.ifnull(notRight);
 
@@ -4984,8 +5014,13 @@ public final class CoreEngine {
                             cb.getfield(m.cdScreen, m.screenExportingField, CD_boolean);
                             cb.ifne(notRight);
 
-                            cb.aload(0);
-                            cb.getfield(m.cdScreen, m.screenCompositeField, CD_int.arrayType());
+                            if (m.docCompositeMethod != null) {
+                                cb.aload(docSlot);
+                                cb.invokevirtual(m.cdDoc, m.docCompositeMethod, MethodTypeDesc.of(CD_int.arrayType()));
+                            } else {
+                                cb.aload(0);
+                                cb.getfield(m.cdScreen, m.screenCompositeField, CD_int.arrayType());
+                            }
                             cb.astore(compSlot);
                             cb.aload(compSlot);
                             cb.ifnull(notRight);
@@ -5061,9 +5096,9 @@ public final class CoreEngine {
                             if ("org/joml/Matrix3x2fStack".equals(owner) && "popMatrix".equals(mName)) {
                                 popCount++;
                                 if (popCount == 2) {
+                                    cb.pop();
                                     Label skipGridBtn = cb.newLabel();
                                     emitIfPropDisabledJump(cb, "sao.qol.paintGrid", skipGridBtn);
-                                    cb.pop();
                                     cb.aload(0);
                                     cb.aload(1);
                                     cb.sipush(514);
@@ -5082,8 +5117,69 @@ public final class CoreEngine {
                                             MethodTypeDesc.of(
                                                     CD_void, CD_GUI, CD_int, CD_int, CD_int, CD_int,
                                                     CD_String, CD_boolean, CD_RUNNABLE, CD_double, CD_double, CD_boolean));
-                                    cb.aload(9);
                                     cb.labelBinding(skipGridBtn);
+
+                                    if (m.cdPaintTextHelper != null && m.paintDrawTextMethod != null) {
+                                        Label skipHoverBanner = cb.newLabel();
+                                        int bColSlot = cb.allocateLocal(TypeKind.INT);
+                                        cb.invokestatic(CD_OVERLAY, "isActive", MethodTypeDesc.of(CD_boolean));
+                                        cb.ifeq(skipHoverBanner);
+                                        cb.invokestatic(CD_PAINT_CHECK, "hasHoverBanner", MethodTypeDesc.of(CD_boolean));
+                                        cb.ifeq(skipHoverBanner);
+
+                                        cb.invokestatic(CD_PAINT_CHECK, "getHoverBannerBorderArgb", MethodTypeDesc.of(CD_int));
+                                        cb.istore(bColSlot);
+
+                                        // Deep Navy background pill (x=142..502, y=315..331)
+                                        cb.aload(1);
+                                        cb.sipush(142);
+                                        cb.sipush(315);
+                                        cb.sipush(502);
+                                        cb.sipush(331);
+                                        cb.ldc(0xE6071522);
+                                        cb.invokevirtual(CD_GUI, "fill", MethodTypeDesc.of(CD_void, CD_int, CD_int, CD_int, CD_int, CD_int));
+
+                                        // Top border
+                                        cb.aload(1);
+                                        cb.sipush(142);
+                                        cb.sipush(315);
+                                        cb.sipush(502);
+                                        cb.sipush(316);
+                                        cb.iload(bColSlot);
+                                        cb.invokevirtual(CD_GUI, "fill", MethodTypeDesc.of(CD_void, CD_int, CD_int, CD_int, CD_int, CD_int));
+
+                                        // Bottom border
+                                        cb.aload(1);
+                                        cb.sipush(142);
+                                        cb.sipush(330);
+                                        cb.sipush(502);
+                                        cb.sipush(331);
+                                        cb.iload(bColSlot);
+                                        cb.invokevirtual(CD_GUI, "fill", MethodTypeDesc.of(CD_void, CD_int, CD_int, CD_int, CD_int, CD_int));
+
+                                        // Left accent bar
+                                        cb.aload(1);
+                                        cb.sipush(142);
+                                        cb.sipush(315);
+                                        cb.sipush(144);
+                                        cb.sipush(331);
+                                        cb.iload(bColSlot);
+                                        cb.invokevirtual(CD_GUI, "fill", MethodTypeDesc.of(CD_void, CD_int, CD_int, CD_int, CD_int, CD_int));
+
+                                        // Ice White ASCII status text
+                                        cb.aload(1);
+                                        cb.invokestatic(CD_PAINT_CHECK, "getHoverBannerText", MethodTypeDesc.of(CD_String));
+                                        cb.invokestatic(CD_COMPONENT, "literal",
+                                                MethodTypeDesc.of(CD_MUTABLE_COMP, CD_String), true);
+                                        cb.sipush(148);
+                                        cb.sipush(319);
+                                        cb.ldc(0xFFE5F8FF);
+                                        cb.invokestatic(m.cdPaintTextHelper, m.paintDrawTextMethod,
+                                                MethodTypeDesc.of(CD_void, CD_GUI, CD_COMPONENT, CD_int, CD_int, CD_int));
+
+                                        cb.labelBinding(skipHoverBanner);
+                                    }
+                                    cb.aload(9);
                                 }
                             }
                         }
@@ -5123,9 +5219,7 @@ public final class CoreEngine {
         code.invokestatic(CD_HOOK, "isGridEnabled", MethodTypeDesc.of(CD_boolean));
         code.ifeq(ret);
 
-        code.aload(0);
-        code.getfield(m.cdScreen, m.screenDocField, m.cdDoc);
-        code.astore(docSlot);
+        emitLoadLiveDoc(code, m, docSlot);
         code.aload(docSlot);
         code.ifnull(ret);
 
@@ -5385,18 +5479,22 @@ public final class CoreEngine {
         int docColorsSlot = code.allocateLocal(TypeKind.REFERENCE);
         int dwSlot = code.allocateLocal(TypeKind.INT);
         int dhSlot = code.allocateLocal(TypeKind.INT);
+        int palBufSlot = code.allocateLocal(TypeKind.REFERENCE);
+        int palIdxSlot = code.allocateLocal(TypeKind.INT);
+        int cellArrSlot = code.allocateLocal(TypeKind.REFERENCE);
+        int hoverCxSlot = code.allocateLocal(TypeKind.INT);
+        int hoverCySlot = code.allocateLocal(TypeKind.INT);
         Label hasDoc = code.newLabel();
         Label gotDocDims = code.newLabel();
+        Label noHoverCell = code.newLabel();
+        Label hoverDone = code.newLabel();
 
+        emitLoadLiveDoc(code, m, docSlot);
+        code.aload(docSlot);
+        code.ifnonnull(hasDoc);
         code.aload(0);
         code.getfield(m.cdScreen, m.screenCompositeField, CD_int.arrayType());
         code.astore(compSlot);
-
-        code.aload(0);
-        code.getfield(m.cdScreen, m.screenDocField, m.cdDoc);
-        code.astore(docSlot);
-        code.aload(docSlot);
-        code.ifnonnull(hasDoc);
         code.aconst_null();
         code.astore(docColorsSlot);
         code.iconst_0();
@@ -5406,6 +5504,15 @@ public final class CoreEngine {
         code.goto_(gotDocDims);
 
         code.labelBinding(hasDoc);
+        if (m.docCompositeMethod != null) {
+            code.aload(docSlot);
+            code.invokevirtual(m.cdDoc, m.docCompositeMethod, MethodTypeDesc.of(CD_int.arrayType()));
+            code.astore(compSlot);
+        } else {
+            code.aload(0);
+            code.getfield(m.cdScreen, m.screenCompositeField, CD_int.arrayType());
+            code.astore(compSlot);
+        }
         code.aload(docSlot);
         code.invokevirtual(m.cdDoc, m.docColorsMethod, MethodTypeDesc.of(CD_int.arrayType()));
         code.astore(docColorsSlot);
@@ -5416,6 +5523,28 @@ public final class CoreEngine {
         code.invokevirtual(m.cdDoc, m.docHeightMethod, MethodTypeDesc.of(CD_int));
         code.istore(dhSlot);
 
+        if (m.docArgbMethod != null) {
+            Label palLoop = code.newLabel();
+            Label palEnd = code.newLabel();
+            code.invokestatic(CD_PAINT_CHECK, "getPaletteArgbBuffer", MethodTypeDesc.of(CD_int.arrayType()));
+            code.astore(palBufSlot);
+            code.iconst_1();
+            code.istore(palIdxSlot);
+            code.labelBinding(palLoop);
+            code.iload(palIdxSlot);
+            code.bipush(76);
+            code.if_icmpgt(palEnd);
+            code.aload(palBufSlot);
+            code.iload(palIdxSlot);
+            code.aload(docSlot);
+            code.iload(palIdxSlot);
+            code.invokevirtual(m.cdDoc, m.docArgbMethod, MethodTypeDesc.of(CD_int, CD_int));
+            code.iastore();
+            code.iinc(palIdxSlot, 1);
+            code.goto_(palLoop);
+            code.labelBinding(palEnd);
+        }
+
         code.labelBinding(gotDocDims);
         code.aload(compSlot);
         code.aload(docColorsSlot);
@@ -5424,6 +5553,43 @@ public final class CoreEngine {
         code.invokestatic(CD_OVERLAY, "updateRenderPixels",
                 MethodTypeDesc.of(CD_int, CD_int.arrayType(), CD_int.arrayType(), CD_int, CD_int));
         code.istore(verSlot);
+
+        // Update live hover recipe / mistake inspector state
+        code.aload(0);
+        code.iload(2);
+        code.i2d();
+        code.iload(3);
+        code.i2d();
+        code.invokevirtual(m.cdScreen, m.screenCellAtMethod,
+                MethodTypeDesc.of(CD_int.arrayType(), CD_double, CD_double));
+        code.astore(cellArrSlot);
+        code.aload(cellArrSlot);
+        code.ifnull(noHoverCell);
+        code.aload(cellArrSlot);
+        code.iconst_0();
+        code.iaload();
+        code.istore(hoverCxSlot);
+        code.aload(cellArrSlot);
+        code.iconst_1();
+        code.iaload();
+        code.istore(hoverCySlot);
+        code.goto_(hoverDone);
+        code.labelBinding(noHoverCell);
+        code.iconst_m1();
+        code.istore(hoverCxSlot);
+        code.iconst_m1();
+        code.istore(hoverCySlot);
+        code.labelBinding(hoverDone);
+        code.iload(hoverCxSlot);
+        code.iload(hoverCySlot);
+        code.aload(0);
+        code.getfield(m.cdScreen, m.screenSelectedColorField, CD_int);
+        code.aload(compSlot);
+        code.aload(docColorsSlot);
+        code.iload(dwSlot);
+        code.iload(dhSlot);
+        code.invokestatic(CD_PAINT_CHECK, "updateHoverInspector",
+                MethodTypeDesc.of(CD_void, CD_int, CD_int, CD_int, CD_int.arrayType(), CD_int.arrayType(), CD_int, CD_int));
 
         // Project (0f, 0f) and (32f, 32f) first so stream-proof mode skips texture upload & gui.blit entirely
         emitProject(code, m, 0f, 0f, tlSlot);
@@ -5542,9 +5708,9 @@ public final class CoreEngine {
         code.aload(texSlot);
         code.invokevirtual(CD_DYN_TEX, "upload", MethodTypeDesc.of(CD_void));
 
-        // id = Identifier.fromNamespaceAndPath("minecraft", "Painting_overlay");
+        // id = Identifier.fromNamespaceAndPath("minecraft", "painting_overlay");
         code.ldc("minecraft");
-        code.ldc("Painting_overlay");
+        code.ldc("painting_overlay");
         code.invokestatic(CD_ID, "fromNamespaceAndPath", MethodTypeDesc.of(CD_ID, CD_String, CD_String));
         code.astore(idSlot);
 
@@ -5582,7 +5748,147 @@ public final class CoreEngine {
                 CD_void, CD_PIPELINE, CD_ID, CD_int, CD_int, CD_float, CD_float,
                 CD_int, CD_int, CD_int, CD_int, CD_int, CD_int, CD_int));
 
+        // Draw pulsing SAO blue-cyan contour glow & last-squares radar beacons when Glow toggle is enabled
+        emitGlowRectsLoop(code, ix0Slot, iy0Slot, drawWSlot, drawHSlot);
+
         code.labelBinding(ret);
+    }
+
+    private static void emitGlowRectsLoop(CodeBuilder code, int ix0Slot, int iy0Slot, int drawWSlot, int drawHSlot) {
+        int glowCountSlot = code.allocateLocal(TypeKind.INT);
+        int glowDataSlot = code.allocateLocal(TypeKind.REFERENCE);
+        int glowIdxSlot = code.allocateLocal(TypeKind.INT);
+        int glowOffSlot = code.allocateLocal(TypeKind.INT);
+        Label glowLoop = code.newLabel();
+        Label glowEnd = code.newLabel();
+
+        code.iload(ix0Slot);
+        code.iload(iy0Slot);
+        code.iload(drawWSlot);
+        code.iload(drawHSlot);
+        code.invokestatic(CD_PAINT_CHECK, "prepareGlowRects",
+                MethodTypeDesc.of(CD_int, CD_int, CD_int, CD_int, CD_int));
+        code.istore(glowCountSlot);
+        code.iload(glowCountSlot);
+        code.ifle(glowEnd);
+
+        code.invokestatic(CD_PAINT_CHECK, "getGlowRectData", MethodTypeDesc.of(CD_int.arrayType()));
+        code.astore(glowDataSlot);
+        code.iconst_0();
+        code.istore(glowIdxSlot);
+
+        code.labelBinding(glowLoop);
+        code.iload(glowIdxSlot);
+        code.iload(glowCountSlot);
+        code.if_icmpge(glowEnd);
+
+        code.iload(glowIdxSlot);
+        code.iconst_5();
+        code.imul();
+        code.istore(glowOffSlot);
+
+        code.aload(1);
+        code.aload(glowDataSlot);
+        code.iload(glowOffSlot);
+        code.iaload();
+        code.aload(glowDataSlot);
+        code.iload(glowOffSlot);
+        code.iconst_1();
+        code.iadd();
+        code.iaload();
+        code.aload(glowDataSlot);
+        code.iload(glowOffSlot);
+        code.iconst_2();
+        code.iadd();
+        code.iaload();
+        code.aload(glowDataSlot);
+        code.iload(glowOffSlot);
+        code.iconst_3();
+        code.iadd();
+        code.iaload();
+        code.aload(glowDataSlot);
+        code.iload(glowOffSlot);
+        code.iconst_4();
+        code.iadd();
+        code.iaload();
+        code.invokevirtual(CD_GUI, "fill", MethodTypeDesc.of(CD_void, CD_int, CD_int, CD_int, CD_int, CD_int));
+
+        code.iinc(glowIdxSlot, 1);
+        code.goto_(glowLoop);
+        code.labelBinding(glowEnd);
+    }
+
+    private static byte[] upgradeScreenWithGlowLoop(byte[] classBytes, ClassFile cf) {
+        final String blitDesc = "(Lcom/mojang/blaze3d/pipeline/RenderPipeline;Lnet/minecraft/resources/Identifier;IIFFIIIIIII)V";
+        final boolean[] patched = { false };
+        ClassModel cm = cf.parse(classBytes);
+        byte[] out = cf.transformClass(cm, (classBuilder, classElement) -> {
+            if (!(classElement instanceof MethodModel mm)
+                    || !"extractRenderState".equals(mm.methodName().stringValue())
+                    || !"(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V"
+                            .equals(mm.methodTypeSymbol().descriptorString())) {
+                classBuilder.with(classElement);
+                return;
+            }
+            classBuilder.transformMethod(mm, MethodTransform.transformingCode((cb, ce) -> {
+                if (ce instanceof InvokeInstruction inv
+                        && "net/minecraft/client/gui/GuiGraphicsExtractor".equals(inv.owner().asInternalName())
+                        && "blit".equals(inv.name().stringValue())
+                        && blitDesc.equals(inv.type().stringValue())) {
+                    int tintSlot = cb.allocateLocal(TypeKind.INT);
+                    int texHSlot = cb.allocateLocal(TypeKind.INT);
+                    int texWSlot = cb.allocateLocal(TypeKind.INT);
+                    int regHSlot = cb.allocateLocal(TypeKind.INT);
+                    int regWSlot = cb.allocateLocal(TypeKind.INT);
+                    int drawHSlot = cb.allocateLocal(TypeKind.INT);
+                    int drawWSlot = cb.allocateLocal(TypeKind.INT);
+                    int vSlot = cb.allocateLocal(TypeKind.FLOAT);
+                    int uSlot = cb.allocateLocal(TypeKind.FLOAT);
+                    int iy0Slot = cb.allocateLocal(TypeKind.INT);
+                    int ix0Slot = cb.allocateLocal(TypeKind.INT);
+                    int idSlot = cb.allocateLocal(TypeKind.REFERENCE);
+                    int pipeSlot = cb.allocateLocal(TypeKind.REFERENCE);
+                    int guiSlot = cb.allocateLocal(TypeKind.REFERENCE);
+
+                    cb.istore(tintSlot);
+                    cb.istore(texHSlot);
+                    cb.istore(texWSlot);
+                    cb.istore(regHSlot);
+                    cb.istore(regWSlot);
+                    cb.istore(drawHSlot);
+                    cb.istore(drawWSlot);
+                    cb.fstore(vSlot);
+                    cb.fstore(uSlot);
+                    cb.istore(iy0Slot);
+                    cb.istore(ix0Slot);
+                    cb.astore(idSlot);
+                    cb.astore(pipeSlot);
+                    cb.astore(guiSlot);
+
+                    cb.aload(guiSlot);
+                    cb.aload(pipeSlot);
+                    cb.aload(idSlot);
+                    cb.iload(ix0Slot);
+                    cb.iload(iy0Slot);
+                    cb.fload(uSlot);
+                    cb.fload(vSlot);
+                    cb.iload(drawWSlot);
+                    cb.iload(drawHSlot);
+                    cb.iload(regWSlot);
+                    cb.iload(regHSlot);
+                    cb.iload(texWSlot);
+                    cb.iload(texHSlot);
+                    cb.iload(tintSlot);
+                    cb.with(ce);
+
+                    emitGlowRectsLoop(cb, ix0Slot, iy0Slot, drawWSlot, drawHSlot);
+                    patched[0] = true;
+                    return;
+                }
+                cb.with(ce);
+            }));
+        });
+        return patched[0] ? out : null;
     }
 
     private static void emitProject(CodeBuilder code, Mapper.Mappings m, float canvasX, float canvasY, int destSlot) {
@@ -5628,6 +5934,34 @@ public final class CoreEngine {
         code.invokevirtual(m.cdScreenProj, axis, component);
         code.invokestatic(CD_MATH, "max", minMax);
         code.dstore(maxSlot);
+    }
+
+    private static void emitLoadLiveDoc(CodeBuilder code, Mapper.Mappings m, int docSlot) {
+        code.aload(0);
+        if (m.screenGetDocMethod != null) {
+            code.invokevirtual(m.cdScreen, m.screenGetDocMethod, MethodTypeDesc.of(m.cdDoc));
+        } else {
+            code.getfield(m.cdScreen, m.screenDocField, m.cdDoc);
+        }
+        code.astore(docSlot);
+    }
+
+    private static boolean classBytesContainAscii(byte[] haystack, String ascii) {
+        if (haystack == null || ascii == null || ascii.isEmpty()) {
+            return false;
+        }
+        byte[] needle = ascii.getBytes(StandardCharsets.ISO_8859_1);
+        int limit = haystack.length - needle.length;
+        outer:
+        for (int i = 0; i <= limit; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (haystack[i + j] != needle[j]) {
+                    continue outer;
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     private static void emitGridLineColor(CodeBuilder code, int indexSlot, int colorSlot) {

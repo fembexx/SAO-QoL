@@ -1,6 +1,7 @@
 package app;
 
 import blacksmithing.BlacksmithOverlay;
+import painting.PaintingColorCheck;
 import ui.SaoUi;
 
 import com.sun.net.httpserver.Headers;
@@ -92,7 +93,7 @@ public final class Main {
         return Preferences.userRoot().node("/painting");
     }
 
-    private static final String APP_VERSION = "0.6.2";
+    private static final String APP_VERSION = "0.6.3";
     private static final String GITHUB_REPO_DISPLAY = "github.com/fembexx/SAO-QoL";
     private static final String GITHUB_REPO_URL = "https://github.com/fembexx/SAO-QoL";
     private static final String PAINTING_SITE_DISPLAY = "sao.trashwiki.com/painting/";
@@ -138,6 +139,8 @@ public final class Main {
     private static volatile String activeTempJarPath = null;
     private static volatile boolean busy = false;
     private static volatile boolean hasOverlay = false;
+    private static volatile int loadedOverlayW = 0;
+    private static volatile int loadedOverlayH = 0;
     private static volatile boolean cfgDirty = false;
     private static volatile boolean cfgEnabled = true;
     private static volatile int cfgOpacity = 45;
@@ -151,6 +154,7 @@ public final class Main {
     private static volatile int cfgPaintResetSeq = 0;
     private static volatile boolean cfgHideEasel = true;
     private static volatile boolean cfgColorCheck = false;
+    private static volatile boolean cfgGlow = false;
     private static volatile boolean cfgForgeZoom = true;
     private static volatile boolean cfgForgeOrbit = true;
     private static volatile boolean cfgForgeHiltSpin = true;
@@ -208,6 +212,8 @@ public final class Main {
         public final String baseLabel;
         public final String hex;
         public final String filterKey;
+        public final String colorName;
+        public final String recipeText;
         public final int count;
         public int remaining;
         public boolean selected;
@@ -217,10 +223,24 @@ public final class Main {
         }
 
         public ColorEntry(int rgb, String baseLabel, String hex, String filterKey, int count, boolean selected) {
+            this(rgb, baseLabel, hex, filterKey, null, null, count, selected);
+        }
+
+        public ColorEntry(
+                int rgb,
+                String baseLabel,
+                String hex,
+                String filterKey,
+                String colorName,
+                String recipeText,
+                int count,
+                boolean selected) {
             this.rgb = rgb;
             this.baseLabel = baseLabel;
             this.hex = hex;
             this.filterKey = filterKey;
+            this.colorName = colorName;
+            this.recipeText = recipeText;
             this.count = count;
             this.remaining = count;
             this.selected = selected;
@@ -236,7 +256,9 @@ public final class Main {
             }
             return baseLabel.toLowerCase().contains(queryLower)
                     || hex.toLowerCase().contains(queryLower)
-                    || (filterKey != null && filterKey.toLowerCase().contains(queryLower));
+                    || (filterKey != null && filterKey.toLowerCase().contains(queryLower))
+                    || (colorName != null && colorName.toLowerCase().contains(queryLower))
+                    || (recipeText != null && recipeText.toLowerCase().contains(queryLower));
         }
     }
 
@@ -621,13 +643,23 @@ public final class Main {
         overlayToggles.setOpaque(false);
         overlayToggles.setAlignmentX(0f);
 
-        JPanel overlaySwitchesLeft = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
+        boolean savedPaintGlow = false;
+        try {
+            savedPaintGlow = userPrefs().getBoolean("paintOverlayGlow", false);
+        } catch (Exception ignored) {
+        }
+        cfgGlow = savedPaintGlow;
+
+        JPanel overlaySwitchesLeft = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         overlaySwitchesLeft.setOpaque(false);
         SaoUi.SaoSwitch showOverlayCheck = new SaoUi.SaoSwitch("Show Overlay", true, themeRef);
         SaoUi.SaoSwitch colorCheckBox = new SaoUi.SaoSwitch("Color Check", false, themeRef);
         colorCheckBox.setToolTipText("Clear = right color  •  Yellow = close  •  Red = wrong color");
+        SaoUi.SaoSwitch glowOverlayCheck = new SaoUi.SaoSwitch("Glow", savedPaintGlow, themeRef);
+        glowOverlayCheck.setToolTipText("Highlight remaining unpainted squares with a pulsing cyan glow so missed pixels stand out");
         overlaySwitchesLeft.add(showOverlayCheck);
         overlaySwitchesLeft.add(colorCheckBox);
+        overlaySwitchesLeft.add(glowOverlayCheck);
 
         JPanel paintingSiteRight = new JPanel();
         paintingSiteRight.setLayout(new BoxLayout(paintingSiteRight, BoxLayout.X_AXIS));
@@ -743,7 +775,30 @@ public final class Main {
 
         List<ColorEntry> allColorEntries = new ArrayList<>();
         DefaultListModel<ColorEntry> colorModel = new DefaultListModel<>();
-        JList<ColorEntry> colorList = new JList<>(colorModel);
+        JList<ColorEntry> colorList = new JList<>(colorModel) {
+            @Override
+            public String getToolTipText(MouseEvent e) {
+                int idx = locationToIndex(e.getPoint());
+                if (idx < 0 || idx >= colorModel.size()) {
+                    return null;
+                }
+                Rectangle bounds = getCellBounds(idx, idx);
+                if (bounds == null || !bounds.contains(e.getPoint())) {
+                    return null;
+                }
+                ColorEntry ce = colorModel.getElementAt(idx);
+                if (ce == null) {
+                    return null;
+                }
+                if (ce.recipeText != null && !ce.recipeText.isEmpty()) {
+                    String nm = (ce.colorName != null && !ce.colorName.isEmpty()) ? ce.colorName : ce.baseLabel;
+                    return nm + "  •  #" + ce.hex.toUpperCase()
+                            + "  •  Recipe: " + ce.recipeText
+                            + "  •  Progress: " + ce.remaining + " left / " + ce.count + " px";
+                }
+                return ce.baseLabel + "  •  " + ce.remaining + " left / " + ce.count + " px";
+            }
+        };
         colorList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         ColorCellRenderer colorRenderer = new ColorCellRenderer(themeRef);
         colorList.setCellRenderer(colorRenderer);
@@ -2227,6 +2282,13 @@ public final class Main {
                     String initialFilter = buildFilterSpec(extracted.size(), extracted::get);
 
                     writeFileAtomic(OVERLAY_TMP_FILE, OVERLAY_FILE, textJson);
+                    try {
+                        loadedOverlayW = Integer.parseInt(dimW);
+                        loadedOverlayH = Integer.parseInt(dimH);
+                    } catch (NumberFormatException ignored) {
+                        loadedOverlayW = 0;
+                        loadedOverlayH = 0;
+                    }
                     hasOverlay = true;
                     lastProgressMtime[0] = -1L;
                     scheduleConfigWrite(true, opacityNow, initialFilter, hideEaselCheck.isSelected(), colorCheckBox.isSelected());
@@ -2256,6 +2318,8 @@ public final class Main {
 
         clearBtn.addActionListener(e -> {
             hasOverlay = false;
+            loadedOverlayW = 0;
+            loadedOverlayH = 0;
             lastProgressMtime[0] = -1L;
             deleteOverlayFiles();
             allColorEntries.clear();
@@ -2291,6 +2355,7 @@ public final class Main {
             cfgFishRadar = fishRadarCheck.isSelected();
             cfgFishScale = fishScaleSlider.getValue();
             cfgFishYOffset = fishYOffsetSlider.getValue();
+            cfgGlow = glowOverlayCheck.isSelected();
             scheduleConfigWrite(
                     hasOverlay && showOverlayCheck.isSelected(),
                     opacitySlider.getValue(),
@@ -2571,6 +2636,15 @@ public final class Main {
         });
         showOverlayCheck.addActionListener(e -> syncColorSummaryAndConfig.run());
         colorCheckBox.addActionListener(e -> syncColorSummaryAndConfig.run());
+        glowOverlayCheck.addActionListener(e -> {
+            try {
+                userPrefs().putBoolean("paintOverlayGlow", glowOverlayCheck.isSelected());
+            } catch (Exception ignored) {
+            }
+            cfgGlow = glowOverlayCheck.isSelected();
+            syncColorSummaryAndConfig.run();
+            pushGlobalSettings.run();
+        });
         opacitySlider.addChangeListener(e -> {
             opacityValLabel.setText(opacitySlider.getValue() + "%");
             syncColorSummaryAndConfig.run();
@@ -2718,6 +2792,8 @@ public final class Main {
                         int totalAll = 0;
                         int totalDone = 0;
                         int totalLeft = 0;
+                        int canvasW = 0;
+                        int canvasH = 0;
                         Map<Integer, Integer> leftByRgb = new HashMap<>();
                         for (String line : lines) {
                             int eq = line.indexOf('=');
@@ -2728,6 +2804,8 @@ public final class Main {
                             if ("total".equals(k)) totalAll = val;
                             else if ("done".equals(k)) totalDone = val;
                             else if ("left".equals(k)) totalLeft = val;
+                            else if ("canvasW".equals(k)) canvasW = val;
+                            else if ("canvasH".equals(k)) canvasH = val;
                             else if (k.length() == 6) {
                                 int rgb = parseHex6(k, 0);
                                 if (rgb >= 0) {
@@ -2740,6 +2818,16 @@ public final class Main {
                             entry.remaining = leftByRgb.getOrDefault(entry.rgb, 0);
                         }
                         progressStatsLabel.setText("Left: " + totalLeft + " / " + totalAll + " px  (" + totalDone + " done)");
+                        if (loadedOverlayW > 0 && loadedOverlayH > 0 && canvasW > 0 && canvasH > 0) {
+                            if (canvasW != loadedOverlayW || canvasH != loadedOverlayH) {
+                                overlayBadge.setStatus(
+                                        "JSON " + loadedOverlayW + "x" + loadedOverlayH
+                                                + " != Easel " + canvasW + "x" + canvasH,
+                                        "warn");
+                            } else {
+                                overlayBadge.setStatus(loadedOverlayW + " × " + loadedOverlayH + " loaded", "ok");
+                            }
+                        }
                         colorList.repaint();
                     }
                 } catch (Exception ignored) {
@@ -3057,6 +3145,7 @@ public final class Main {
                         + "\nopacity=" + opacity
                         + "\nhideEasel=" + hideEasel
                         + "\ncolorCheck=" + colorCheck
+                        + "\nglow=" + cfgGlow
                         + "\npaintZoom=" + cfgPaintZoom
                         + "\npaintPan=" + cfgPaintPan
                         + "\npaintEyedropper=" + cfgPaintEyedropper
@@ -3267,8 +3356,9 @@ public final class Main {
                 name = fallback[0];
                 recipe = fallback[1];
             }
-            String label = name + " (" + recipe + ")";
-            list.add(new ColorEntry(rgb, label, hex6, count, false));
+            String recipeDisplay = formatRecipeFirstLabel(name, recipe);
+            String fullRecipe = normalizeExplicitOpacity(recipe);
+            list.add(new ColorEntry(rgb, recipeDisplay, hex6, hex6, name, fullRecipe, count, false));
         }
         list.sort((a, b) -> {
             int cmp = Integer.compare(b.count, a.count);
@@ -3280,53 +3370,58 @@ public final class Main {
         return list;
     }
 
+    private static String normalizeExplicitOpacity(String recipe) {
+        if (recipe == null || recipe.isBlank()) {
+            return "Custom";
+        }
+        String lower = recipe.toLowerCase();
+        if (lower.contains("%")) {
+            return recipe.trim();
+        }
+        return recipe.trim() + ", 100% opacity";
+    }
+
+    private static String formatRecipeFirstLabel(String colorName, String recipe) {
+        if (recipe == null || recipe.isBlank()) {
+            return colorName != null ? colorName : "Custom";
+        }
+        String r = recipe.trim();
+        String lower = r.toLowerCase();
+        int opPct = 100;
+        int pctIdx = lower.indexOf('%');
+        if (pctIdx > 0) {
+            int start = pctIdx - 1;
+            while (start >= 0 && (lower.charAt(start) == ' ' || Character.isDigit(lower.charAt(start)))) {
+                start--;
+            }
+            try {
+                opPct = Integer.parseInt(lower.substring(start + 1, pctIdx).trim());
+            } catch (NumberFormatException ignored) {
+                opPct = 100;
+            }
+        }
+        String mixOnly = r;
+        int comma = mixOnly.indexOf(',');
+        if (comma >= 0) {
+            mixOnly = mixOnly.substring(0, comma).trim();
+        }
+        int paren = mixOnly.indexOf('(');
+        if (paren >= 0) {
+            mixOnly = mixOnly.substring(0, paren).trim();
+        }
+        String nm = colorName != null ? colorName.trim() : "";
+        boolean isPureSingle = !mixOnly.contains("+") && opPct == 100;
+        if (opPct < 100) {
+            return "[" + opPct + "%] " + mixOnly + (nm.isEmpty() ? "" : ("  ·  " + nm));
+        }
+        if (isPureSingle && !nm.isEmpty() && mixOnly.equalsIgnoreCase("1 " + nm)) {
+            return mixOnly + " (100%)";
+        }
+        return mixOnly + " (100%)" + (nm.isEmpty() ? "" : ("  ·  " + nm));
+    }
+
     private static String[] findBestSaoRecipe(int r1, int g1, int b1) {
-        long bestDist = Long.MAX_VALUE;
-        String bestRecipe = null;
-        String pureMatchName = null;
-
-        for (int i = 0; i < SAO_DYE_NAMES.length; i++) {
-            long dist = redmeanDist(r1, g1, b1, SAO_DYE_R[i], SAO_DYE_G[i], SAO_DYE_B[i]);
-            if (dist < bestDist) {
-                bestDist = dist;
-                bestRecipe = "1 " + SAO_DYE_NAMES[i];
-                pureMatchName = SAO_DYE_NAMES[i];
-            }
-        }
-
-        for (int i = 0; i < SAO_DYE_NAMES.length; i++) {
-            double lri = Math.log(Math.max(1e-4, srgbToLinear(SAO_DYE_R[i])));
-            double lgi = Math.log(Math.max(1e-4, srgbToLinear(SAO_DYE_G[i])));
-            double lbi = Math.log(Math.max(1e-4, srgbToLinear(SAO_DYE_B[i])));
-            for (int j = i + 1; j < SAO_DYE_NAMES.length; j++) {
-                double lrj = Math.log(Math.max(1e-4, srgbToLinear(SAO_DYE_R[j])));
-                double lgj = Math.log(Math.max(1e-4, srgbToLinear(SAO_DYE_G[j])));
-                double lbj = Math.log(Math.max(1e-4, srgbToLinear(SAO_DYE_B[j])));
-                for (int[] ratio : MIX_RATIOS) {
-                    int pa = ratio[0];
-                    int pb = ratio[1];
-                    double tot = pa + pb;
-                    double wa = pa / tot;
-                    double wb = pb / tot;
-                    int mr = linearToSrgb(Math.exp(wa * lri + wb * lrj));
-                    int mg = linearToSrgb(Math.exp(wa * lgi + wb * lgj));
-                    int mb = linearToSrgb(Math.exp(wa * lbi + wb * lbj));
-                    long dist = redmeanDist(r1, g1, b1, mr, mg, mb);
-                    if (dist < bestDist) {
-                        bestDist = dist;
-                        pureMatchName = null;
-                        if (pb > pa) {
-                            bestRecipe = pb + " " + SAO_DYE_NAMES[j] + " + " + pa + " " + SAO_DYE_NAMES[i];
-                        } else {
-                            bestRecipe = pa + " " + SAO_DYE_NAMES[i] + " + " + pb + " " + SAO_DYE_NAMES[j];
-                        }
-                    }
-                }
-            }
-        }
-
-        String realName = describeColorName(r1, g1, b1, pureMatchName);
-        return new String[] { realName, bestRecipe != null ? bestRecipe + ", 100% opacity" : "Custom" };
+        return PaintingColorCheck.findBestSaoRecipe(r1, g1, b1);
     }
 
     private static double srgbToLinear(int c) {

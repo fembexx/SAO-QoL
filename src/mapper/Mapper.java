@@ -79,6 +79,7 @@ public final class Mapper {
         public final String textboxIsFocusedMethod;
 
         public final String screenDocField;
+        public final String screenGetDocMethod;
         public final String screenExportingField;
         public final String screenCompositeField;
         public final String screenSelectedColorField;
@@ -91,6 +92,10 @@ public final class Mapper {
         public final String docWidthMethod;
         public final String docHeightMethod;
         public final String docColorsMethod;
+        public final String docCompositeMethod;
+        public final String docArgbMethod;
+        public final ClassDesc cdPaintTextHelper;
+        public final String paintDrawTextMethod;
         public final BlacksmithMappings blacksmith;
         public final MenuInspectMappings menuInspect;
         public final FishingMappings fishing;
@@ -126,6 +131,7 @@ public final class Mapper {
                 String textboxField2,
                 String textboxIsFocusedMethod,
                 String screenDocField,
+                String screenGetDocMethod,
                 String screenExportingField,
                 String screenCompositeField,
                 String screenSelectedColorField,
@@ -136,6 +142,10 @@ public final class Mapper {
                 String docWidthMethod,
                 String docHeightMethod,
                 String docColorsMethod,
+                String docCompositeMethod,
+                String docArgbMethod,
+                ClassDesc cdPaintTextHelper,
+                String paintDrawTextMethod,
                 BlacksmithMappings blacksmith,
                 MenuInspectMappings menuInspect,
                 FishingMappings fishing) {
@@ -169,6 +179,7 @@ public final class Mapper {
             this.textboxField2 = textboxField2;
             this.textboxIsFocusedMethod = textboxIsFocusedMethod;
             this.screenDocField = screenDocField;
+            this.screenGetDocMethod = screenGetDocMethod;
             this.screenExportingField = screenExportingField;
             this.screenCompositeField = screenCompositeField;
             this.screenSelectedColorField = screenSelectedColorField;
@@ -179,6 +190,10 @@ public final class Mapper {
             this.docWidthMethod = docWidthMethod;
             this.docHeightMethod = docHeightMethod;
             this.docColorsMethod = docColorsMethod;
+            this.docCompositeMethod = docCompositeMethod;
+            this.docArgbMethod = docArgbMethod;
+            this.cdPaintTextHelper = cdPaintTextHelper;
+            this.paintDrawTextMethod = paintDrawTextMethod;
             this.blacksmith = blacksmith;
             this.menuInspect = menuInspect;
             this.fishing = fishing;
@@ -987,6 +1002,45 @@ public final class Mapper {
         String docWidthMethod = docMethods[0];
         String docHeightMethod = docMethods[1];
         String docColorsMethod = docMethods[2];
+        String docCompositeMethod = docMethods[3];
+        String docArgbMethod = docMethods[4];
+
+        // Resolve live client-predicted doc getter: public non-static () -> cdDoc
+        String screenGetDocMethod = null;
+        String getDocDesc = "()" + docDesc;
+        for (MethodModel mm : scrModel.methods()) {
+            int flags = mm.flags().flagsMask();
+            if ((flags & ClassFile.ACC_PUBLIC) != 0
+                    && (flags & ClassFile.ACC_STATIC) == 0
+                    && getDocDesc.equals(mm.methodTypeSymbol().descriptorString())) {
+                screenGetDocMethod = mm.methodName().stringValue();
+                break;
+            }
+        }
+
+        // Resolve painting screen plain text helper: static (GuiGraphicsExtractor, Component, int, int, int)void
+        ClassDesc cdPaintTextHelper = null;
+        String paintDrawTextMethod = null;
+        String textDrawDesc = "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/network/chat/Component;III)V";
+        for (MethodModel mm : scrModel.methods()) {
+            if ("extractRenderState".equals(mm.methodName().stringValue())
+                    && "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V".equals(mm.methodTypeSymbol().descriptorString())
+                    && mm.code().isPresent()) {
+                for (CodeElement ce : mm.code().get()) {
+                    if (ce instanceof InvokeInstruction inv
+                            && inv.opcode() == Opcode.INVOKESTATIC
+                            && inv.owner().asInternalName().startsWith(SAO_PKG_PREFIX)
+                            && textDrawDesc.equals(inv.typeSymbol().descriptorString())) {
+                        cdPaintTextHelper = inv.owner().asSymbol();
+                        paintDrawTextMethod = inv.name().stringValue();
+                        break;
+                    }
+                }
+            }
+            if (paintDrawTextMethod != null) {
+                break;
+            }
+        }
 
         String easelRendererInternal = findEaselRenderer(cf, classResources, reader, docDesc);
         ClassDesc cdEaselRenderer = easelRendererInternal != null ? ClassDesc.ofInternalName(easelRendererInternal) : null;
@@ -1027,6 +1081,7 @@ public final class Mapper {
                 textboxField2,
                 textboxIsFocusedMethod,
                 screenDocField,
+                screenGetDocMethod,
                 screenExportingField,
                 screenCompositeField,
                 screenSelectedColorField,
@@ -1037,6 +1092,10 @@ public final class Mapper {
                 docWidthMethod,
                 docHeightMethod,
                 docColorsMethod,
+                docCompositeMethod,
+                docArgbMethod,
+                cdPaintTextHelper,
+                paintDrawTextMethod,
                 blacksmith,
                 menuInspect,
                 fishing);
@@ -2629,7 +2688,9 @@ public final class Mapper {
             }
         }
 
-        // 2. Inspect Doc class for colors()[I (prefer "colors", else find ()[I method containing canvas paper constant -989230)
+        // 2. Inspect Doc class for colors()[I, composite()[I, and argb(I)I
+        String compositeMethod = null;
+        String argbMethod = null;
         if (docBytes != null) {
             ClassModel docModel = cf.parse(docBytes);
             for (MethodModel mm : docModel.methods()) {
@@ -2644,12 +2705,35 @@ public final class Mapper {
                     hMethod = "height";
                 } else if ("colors".equals(mName) && "()[I".equals(desc)) {
                     colorsMethod = "colors";
-                } else if ("()[I".equals(desc) && colorsMethod == null && mm.code().isPresent()) {
+                } else if ("composite".equals(mName) && "()[I".equals(desc)) {
+                    compositeMethod = "composite";
+                } else if ("argb".equals(mName) && "(I)I".equals(desc)) {
+                    argbMethod = "argb";
+                } else if ("()[I".equals(desc) && mm.code().isPresent()) {
+                    boolean hasPaper = false;
+                    boolean hasBoolVal = false;
                     for (CodeElement ce : mm.code().get()) {
                         if (ce instanceof ConstantInstruction ci
                                 && ci.constantValue() instanceof Integer iv
                                 && iv == -989230) {
-                            colorsMethod = mName;
+                            hasPaper = true;
+                        } else if (ce instanceof InvokeInstruction inv
+                                && "java/lang/Boolean".equals(inv.owner().asInternalName())
+                                && "booleanValue".equals(inv.name().stringValue())) {
+                            hasBoolVal = true;
+                        }
+                    }
+                    if (hasPaper && colorsMethod == null) {
+                        colorsMethod = mName;
+                    } else if (!hasPaper && hasBoolVal && compositeMethod == null) {
+                        compositeMethod = mName;
+                    }
+                } else if ("(I)I".equals(desc) && argbMethod == null && mm.code().isPresent()) {
+                    for (CodeElement ce : mm.code().get()) {
+                        if (ce instanceof ConstantInstruction ci
+                                && ci.constantValue() instanceof Integer iv
+                                && iv == 16) {
+                            argbMethod = mName;
                             break;
                         }
                     }
@@ -2660,7 +2744,7 @@ public final class Mapper {
         if (wMethod == null) wMethod = "width";
         if (hMethod == null) hMethod = "height";
         if (colorsMethod == null) colorsMethod = "colors";
-        return new String[] { wMethod, hMethod, colorsMethod };
+        return new String[] { wMethod, hMethod, colorsMethod, compositeMethod, argbMethod };
     }
 
     private static File extractJarFileFromUrl(URL loc) {

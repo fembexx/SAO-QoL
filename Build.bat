@@ -13,6 +13,7 @@ if errorlevel 1 (
 
 javac -encoding UTF-8 --release 25 --add-modules jdk.attach,jdk.httpserver -d "build\classes" ^
   "src\painting\PaintingHook.java" ^
+  "src\painting\PaintingColorCheck.java" ^
   "src\painting\PaintingOverlay.java" ^
   "src\painting\PaintingPan.java" ^
   "src\blacksmithing\BlacksmithHook.java" ^
