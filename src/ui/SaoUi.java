@@ -37,6 +37,7 @@ import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -55,6 +56,8 @@ import java.awt.Shape;
 import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.event.AWTEventListener;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
@@ -1520,6 +1523,7 @@ public final class SaoUi {
     public static class WrapFlowPanel extends JPanel {
         private final int hgap;
         private final int vgap;
+        private int lastWidth = -1;
 
         public WrapFlowPanel(int hgap, int vgap) {
             super(new FlowLayout(FlowLayout.LEFT, hgap, vgap));
@@ -1527,17 +1531,46 @@ public final class SaoUi {
             this.vgap = vgap;
             setOpaque(false);
             setAlignmentX(0f);
+            addComponentListener(new ComponentAdapter() {
+                @Override
+                public void componentResized(ComponentEvent e) {
+                    int w = getWidth();
+                    if (w != lastWidth) {
+                        lastWidth = w;
+                        revalidate();
+                    }
+                }
+            });
         }
 
         @Override
         public Dimension getPreferredSize() {
             Dimension base = super.getPreferredSize();
-            int availW = getParent() != null ? getParent().getWidth() : 0;
-            if (availW <= 20) {
-                return base;
+            int maxW;
+            int ownW = getWidth();
+            if (ownW > 20) {
+                Insets in = getInsets();
+                maxW = Math.max(80, ownW - in.left - in.right);
+            } else {
+                Container parent = getParent();
+                int parentW = parent != null ? parent.getWidth() : 0;
+                if (parentW <= 20) {
+                    return base;
+                }
+                Insets pin = parent.getInsets();
+                int availW = parentW - pin.left - pin.right;
+                if (parent.getLayout() instanceof BorderLayout bl) {
+                    Component west = bl.getLayoutComponent(parent, BorderLayout.WEST);
+                    Component east = bl.getLayoutComponent(parent, BorderLayout.EAST);
+                    if (west != null && west != this && west.isVisible()) {
+                        availW -= west.getPreferredSize().width + bl.getHgap();
+                    }
+                    if (east != null && east != this && east.isVisible()) {
+                        availW -= east.getPreferredSize().width + bl.getHgap();
+                    }
+                }
+                maxW = Math.max(80, availW);
             }
-            Insets pin = getParent().getInsets();
-            int maxW = Math.max(80, availW - pin.left - pin.right);
             int x = hgap;
             int rows = 1;
             int rowH = 20;

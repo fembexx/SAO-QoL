@@ -93,7 +93,7 @@ public final class Main {
         return Preferences.userRoot().node("/painting");
     }
 
-    private static final String APP_VERSION = "0.6.3";
+    private static final String APP_VERSION = "0.6.4";
     private static final String GITHUB_REPO_DISPLAY = "github.com/fembexx/SAO-QoL";
     private static final String GITHUB_REPO_URL = "https://github.com/fembexx/SAO-QoL";
     private static final String PAINTING_SITE_DISPLAY = "sao.trashwiki.com/painting/";
@@ -644,22 +644,27 @@ public final class Main {
         overlayToggles.setAlignmentX(0f);
 
         boolean savedPaintGlow = false;
+        boolean savedPaintAutoNext = false;
         try {
-            savedPaintGlow = userPrefs().getBoolean("paintOverlayGlow", false);
+            Preferences prefs = userPrefs();
+            savedPaintGlow = prefs.getBoolean("paintOverlayGlow", false);
+            savedPaintAutoNext = prefs.getBoolean("paintAutoNextColor", false);
         } catch (Exception ignored) {
         }
         cfgGlow = savedPaintGlow;
 
-        JPanel overlaySwitchesLeft = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        overlaySwitchesLeft.setOpaque(false);
+        SaoUi.WrapFlowPanel overlaySwitchesLeft = new SaoUi.WrapFlowPanel(8, 2);
         SaoUi.SaoSwitch showOverlayCheck = new SaoUi.SaoSwitch("Show Overlay", true, themeRef);
         SaoUi.SaoSwitch colorCheckBox = new SaoUi.SaoSwitch("Color Check", false, themeRef);
         colorCheckBox.setToolTipText("Clear = right color  •  Yellow = close  •  Red = wrong color");
         SaoUi.SaoSwitch glowOverlayCheck = new SaoUi.SaoSwitch("Glow", savedPaintGlow, themeRef);
-        glowOverlayCheck.setToolTipText("Highlight remaining unpainted squares with a pulsing cyan glow so missed pixels stand out");
+        glowOverlayCheck.setToolTipText("Highlight remaining unpainted squares with a crisp single-line blue glow outline");
+        SaoUi.SaoSwitch autoNextColorCheck = new SaoUi.SaoSwitch("Auto Next", savedPaintAutoNext, themeRef);
+        autoNextColorCheck.setToolTipText("Automatically switch to the next unfinished color when you finish painting all pixels of the current color");
         overlaySwitchesLeft.add(showOverlayCheck);
         overlaySwitchesLeft.add(colorCheckBox);
         overlaySwitchesLeft.add(glowOverlayCheck);
+        overlaySwitchesLeft.add(autoNextColorCheck);
 
         JPanel paintingSiteRight = new JPanel();
         paintingSiteRight.setLayout(new BoxLayout(paintingSiteRight, BoxLayout.X_AXIS));
@@ -681,7 +686,7 @@ public final class Main {
         paintingSiteRight.add(Box.createHorizontalStrut(8));
         paintingSiteRight.add(paintingSiteBtn);
 
-        overlayToggles.add(overlaySwitchesLeft, BorderLayout.WEST);
+        overlayToggles.add(overlaySwitchesLeft, BorderLayout.CENTER);
         overlayToggles.add(paintingSiteRight, BorderLayout.EAST);
 
         JPanel opacityRow = new JPanel(new BorderLayout(10, 0));
@@ -1749,7 +1754,7 @@ public final class Main {
             if ((frame.getExtendedState() & JFrame.MAXIMIZED_BOTH) != 0) {
                 return;
             }
-            int curW = Math.max(620, frame.getWidth());
+            int curW = Math.max(700, frame.getWidth());
             windowShell.revalidate();
             int prefH = windowShell.getPreferredSize().height;
             boolean listTab = "painting".equals(activeTab[0]) || "blacksmith".equals(activeTab[0]);
@@ -1872,10 +1877,11 @@ public final class Main {
 
         frame.setContentPane(windowShell);
         frame.pack();
-        frame.setSize(Math.max(620, frame.getWidth()), frame.getHeight());
+        frame.setSize(Math.max(700, frame.getWidth()), frame.getHeight());
         frame.setLocationRelativeTo(null);
 
         long[] lastProgressMtime = { -1L };
+        boolean[] firstProgressPending = { false };
         long[] lastBsProgressMtime = { -1L };
 
         Runnable rebuildBsFilteredModel = () -> {
@@ -2248,6 +2254,72 @@ public final class Main {
         prevColorBtn.addActionListener(e -> stepSoloColor.accept(-1));
         nextColorBtn.addActionListener(e -> stepSoloColor.accept(1));
 
+        Runnable advanceToNextUnfinishedColor = () -> {
+            int total = allColorEntries.size();
+            if (total == 0) {
+                return;
+            }
+            // Prefer advancing forward in the visible filtered list first
+            int visTotal = colorModel.size();
+            ColorEntry targetEntry = null;
+            if (visTotal > 0) {
+                int lastSelVis = -1;
+                for (int i = 0; i < visTotal; i++) {
+                    if (colorModel.getElementAt(i).selected) {
+                        lastSelVis = i;
+                    }
+                }
+                int startVis = (lastSelVis >= 0) ? (lastSelVis + 1) % visTotal : 0;
+                for (int step = 0; step < visTotal; step++) {
+                    int idx = (startVis + step) % visTotal;
+                    ColorEntry cand = colorModel.getElementAt(idx);
+                    if (cand.remaining > 0) {
+                        targetEntry = cand;
+                        break;
+                    }
+                }
+            }
+            // Fall back to all colors if the active search filter hid remaining entries
+            boolean clearedSearch = false;
+            if (targetEntry == null) {
+                int lastSelAll = -1;
+                for (int i = 0; i < total; i++) {
+                    if (allColorEntries.get(i).selected) {
+                        lastSelAll = i;
+                    }
+                }
+                int startAll = (lastSelAll >= 0) ? (lastSelAll + 1) % total : 0;
+                for (int step = 0; step < total; step++) {
+                    int idx = (startAll + step) % total;
+                    ColorEntry cand = allColorEntries.get(idx);
+                    if (cand.remaining > 0) {
+                        targetEntry = cand;
+                        break;
+                    }
+                }
+                if (targetEntry != null && !colorModel.contains(targetEntry)) {
+                    clearedSearch = true;
+                }
+            }
+            if (targetEntry == null) {
+                return;
+            }
+            for (ColorEntry entry : allColorEntries) {
+                entry.selected = (entry == targetEntry);
+            }
+            if (clearedSearch) {
+                searchField.setText("");
+                rebuildFilteredModel.run();
+            }
+            int visIdx = colorModel.indexOf(targetEntry);
+            if (visIdx >= 0) {
+                colorList.setSelectedIndex(visIdx);
+                colorList.ensureIndexIsVisible(visIdx);
+            }
+            colorList.repaint();
+            syncColorSummaryAndConfig.run();
+        };
+
         Runnable refreshProcesses = () -> new Thread(() -> {
             List<ProcessEntry> entries = listCandidateProcesses();
             SwingUtilities.invokeLater(() -> updateProcessCombo(procCombo, procModel, entries, pidOverride));
@@ -2279,6 +2351,12 @@ public final class Main {
                     Map<Integer, Integer> rawCounts = countRawColors(textJson, mp.end());
                     Map<Integer, String[]> paletteMeta = parsePaletteMeta(textJson);
                     List<ColorEntry> extracted = buildPaletteEntries(rawCounts, paletteMeta);
+                    boolean autoNextNow = autoNextColorCheck.isSelected();
+                    if (autoNextNow && !extracted.isEmpty()) {
+                        for (int i = 0; i < extracted.size(); i++) {
+                            extracted.get(i).selected = (i == 0);
+                        }
+                    }
                     String initialFilter = buildFilterSpec(extracted.size(), extracted::get);
 
                     writeFileAtomic(OVERLAY_TMP_FILE, OVERLAY_FILE, textJson);
@@ -2291,6 +2369,7 @@ public final class Main {
                     }
                     hasOverlay = true;
                     lastProgressMtime[0] = -1L;
+                    firstProgressPending[0] = true;
                     scheduleConfigWrite(true, opacityNow, initialFilter, hideEaselCheck.isSelected(), colorCheckBox.isSelected());
                     SwingUtilities.invokeLater(() -> {
                         showOverlayCheck.setSelected(true);
@@ -2321,6 +2400,7 @@ public final class Main {
             loadedOverlayW = 0;
             loadedOverlayH = 0;
             lastProgressMtime[0] = -1L;
+            firstProgressPending[0] = false;
             deleteOverlayFiles();
             allColorEntries.clear();
             searchField.setText("");
@@ -2645,6 +2725,28 @@ public final class Main {
             syncColorSummaryAndConfig.run();
             pushGlobalSettings.run();
         });
+        autoNextColorCheck.addActionListener(e -> {
+            boolean enabled = autoNextColorCheck.isSelected();
+            try {
+                userPrefs().putBoolean("paintAutoNextColor", enabled);
+            } catch (Exception ignored) {
+            }
+            if (enabled && !allColorEntries.isEmpty()) {
+                int selCount = 0;
+                boolean allSelZero = true;
+                for (ColorEntry entry : allColorEntries) {
+                    if (entry.selected) {
+                        selCount++;
+                        if (entry.remaining > 0) {
+                            allSelZero = false;
+                        }
+                    }
+                }
+                if (selCount == 0 || selCount > 1 || allSelZero) {
+                    advanceToNextUnfinishedColor.run();
+                }
+            }
+        });
         opacitySlider.addChangeListener(e -> {
             opacityValLabel.setText(opacitySlider.getValue() + "%");
             syncColorSummaryAndConfig.run();
@@ -2777,7 +2879,7 @@ public final class Main {
             }, "SAO-QoL-Uninject").start();
         });
 
-        Timer progressTimer = new Timer(450, e -> {
+        Timer progressTimer = new Timer(150, e -> {
             String curActive = activePid;
             if (curActive != null && !busy && !isPidAlive(curActive)) {
                 activePid = null;
@@ -2814,9 +2916,25 @@ public final class Main {
                             }
                         }
                         lastProgressMtime[0] = mtime;
+                        int selectedCount = 0;
+                        boolean selectedHadRemaining = false;
+                        boolean allSelectedNowZero = true;
                         for (ColorEntry entry : allColorEntries) {
-                            entry.remaining = leftByRgb.getOrDefault(entry.rgb, 0);
+                            int prevRem = entry.remaining;
+                            int nextRem = leftByRgb.getOrDefault(entry.rgb, 0);
+                            entry.remaining = nextRem;
+                            if (entry.selected) {
+                                selectedCount++;
+                                if (prevRem > 0) {
+                                    selectedHadRemaining = true;
+                                }
+                                if (nextRem > 0) {
+                                    allSelectedNowZero = false;
+                                }
+                            }
                         }
+                        boolean wasFirst = firstProgressPending[0];
+                        firstProgressPending[0] = false;
                         progressStatsLabel.setText("Left: " + totalLeft + " / " + totalAll + " px  (" + totalDone + " done)");
                         if (loadedOverlayW > 0 && loadedOverlayH > 0 && canvasW > 0 && canvasH > 0) {
                             if (canvasW != loadedOverlayW || canvasH != loadedOverlayH) {
@@ -2828,7 +2946,14 @@ public final class Main {
                                 overlayBadge.setStatus(loadedOverlayW + " × " + loadedOverlayH + " loaded", "ok");
                             }
                         }
-                        colorList.repaint();
+                        if (autoNextColorCheck.isSelected()
+                                && selectedCount > 0
+                                && allSelectedNowZero
+                                && (selectedHadRemaining || wasFirst)) {
+                            advanceToNextUnfinishedColor.run();
+                        } else {
+                            colorList.repaint();
+                        }
                     }
                 } catch (Exception ignored) {
                 }

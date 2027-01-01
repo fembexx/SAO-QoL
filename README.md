@@ -6,7 +6,7 @@ A standalone companion tool for **Sword Art Offline** (NeoForge 26.2) that adds 
 
 - **Painting**
   - Cursor-anchored **Zoom** (`Scroll` / `+` `-`), **Right-Drag Pan**, **Eyedropper**, **Pixel Grid**, and **Hide Easel**.
-  - **Image Overlay, Color Check & Glow:** Paste JSON from [sao.trashwiki.com/painting](https://sao.trashwiki.com/painting/) to project reference pixel art with dye-mix recipe labels, filter color-by-color, check painted accuracy (SAO dye/mix/opacity matching with close-yellow vs wrong-red highlights and an in-game hover recipe banner), and toggle **Glow** for a crisp single-line blue glow outline around all remaining unpainted squares.
+  - **Image Overlay, Color Check & Glow:** Paste JSON from [sao.trashwiki.com/painting](https://sao.trashwiki.com/painting/) to project reference pixel art with dye-mix recipe labels, filter color-by-color, check painted accuracy (SAO dye/mix/opacity matching with close-yellow vs wrong-red highlights and an in-game hover recipe banner), toggle **Glow** for a crisp single-line blue glow outline around all remaining unpainted squares, and toggle **Auto Next** to automatically advance to the next unfinished color when you finish painting the current one.
 - **Blacksmithing**
   - **Deep Zoom** (`Scroll` / `+` `-`), **360° Right-Drag Orbit** (`Shift + Right-Drag` to pan), and **3D Anvil Weapon Inspect** (`F` for CS:GO showcase).
   - **Blade Overlay *(Work in Progress)*:** Paste JSON from [sao.trashwiki.com/blade-designer](https://sao.trashwiki.com/blade-designer/) for an anvil blueprint guide and step checklist.
