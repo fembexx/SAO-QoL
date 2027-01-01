@@ -256,8 +256,7 @@ public final class PaintingColorCheck {
         glowMask = null;
         glowRemainingCount = 0;
         cfgGlow = false;
-        System.getProperties().remove("sao.qol.glowActive");
-        System.getProperties().remove("sao.qol.glowBuf");
+        GLOW_RECT_DATA[GLOW_RECT_DATA.length - 7] = 0;
         lastGuideAlpha = -1;
         lastColorCheck = false;
         lastGlow = false;
@@ -559,16 +558,18 @@ public final class PaintingColorCheck {
     }
 
     public static int[] getGlowRectData() {
-        Object over = System.getProperties().get("sao.qol.glowActive");
-        return (over instanceof int[] arr) ? arr : GLOW_RECT_DATA;
+        return GLOW_RECT_DATA;
     }
 
     /**
-     * Builds zero-allocation screen-space SAO Aincrad cyan contour halo rectangles and a
-     * pulsing outer beacon ring around all remaining active squares/clusters.
+     * Builds a cached, viewport-culled, single-line SAO blue silhouette outline
+     * around all remaining unpainted/wrong-colored squares (1 pass, zero locks).
      */
     public static int prepareGlowRects(int ix0, int iy0, int drawW, int drawH) {
-        if (!cfgGlow || "false".equals(System.getProperty("sao.qol.active"))) {
+        int[] buf = GLOW_RECT_DATA;
+        int metaBase = buf.length - 7;
+        if (!cfgGlow) {
+            buf[metaBase] = 0;
             return 0;
         }
         int rem = glowRemainingCount;
@@ -577,239 +578,179 @@ public final class PaintingColorCheck {
         int hh = jsonHeight;
         if (rem <= 0 || mask == null || w <= 0 || hh <= 0 || drawW <= 0 || drawH <= 0
                 || mask.length < w * hh) {
+            buf[metaBase] = 0;
             return 0;
         }
+
+        // O(1) cache hit when canvas mask & screen transform haven't changed (0 grid scans!)
+        int curVer = renderVersion;
+        if (buf[metaBase] == 0x53414F47
+                && buf[metaBase + 1] == curVer
+                && buf[metaBase + 2] == ix0
+                && buf[metaBase + 3] == iy0
+                && buf[metaBase + 4] == drawW
+                && buf[metaBase + 5] == drawH) {
+            return buf[metaBase + 6];
+        }
+
+        // Generous GUI viewport bounds to skip off-screen edges when zoomed in
+        int vx0 = -16, vy0 = -16, vx1 = 3856, vy1 = 2176;
+        if (ix0 + drawW < vx0 || ix0 > vx1 || iy0 + drawH < vy0 || iy0 > vy1) {
+            buf[metaBase] = 0x53414F47;
+            buf[metaBase + 1] = curVer;
+            buf[metaBase + 2] = ix0;
+            buf[metaBase + 3] = iy0;
+            buf[metaBase + 4] = drawW;
+            buf[metaBase + 5] = drawH;
+            buf[metaBase + 6] = 0;
+            return 0;
+        }
+
+        int xVis0 = Math.max(0, (int) Math.floor((vx0 - ix0) * (double) w / drawW));
+        int xVis1 = Math.min(w - 1, (int) Math.ceil((vx1 - ix0) * (double) w / drawW));
+        int yVis0 = Math.max(0, (int) Math.floor((vy0 - iy0) * (double) hh / drawH));
+        int yVis1 = Math.min(hh - 1, (int) Math.ceil((vy1 - iy0) * (double) hh / drawH));
 
         double cellPx = Math.min((double) drawW / w, (double) drawH / hh);
-        int coreT = cellPx >= 18.0 ? 2 : 1;
-        int midT = coreT + 1;
-        int outerT = midT + (cellPx >= 12.0 ? 2 : 1);
-
-        double pulse = 0.5 + 0.5 * Math.sin(System.currentTimeMillis() * 0.0072);
-        int pulseStep = (int) Math.round(pulse * (cellPx >= 10.0 ? 2.5 : 1.5));
-        int bOff = outerT + 1 + pulseStep;
-
-        int outerA = 70 + (int) Math.round(pulse * 55.0);
-        int midA = 140 + (int) Math.round(pulse * 75.0);
-        int coreA = 230 + (int) Math.round(pulse * 25.0);
-        int ringA = 140 + (int) Math.round(pulse * 105.0);
-        // Electric royal blue outer aura -> vivid blue-cyan mid glow -> crisp SAO cyan-blue core
-        int outerBlue = (outerA << 24) | 0x000A7CFF;
-        int midBlue = (midA << 24) | 0x001EB8FF;
-        int cr = 0x36 + (int) Math.round((0x8C - 0x36) * pulse);
-        int cg = 0xCF + (int) Math.round((0xEB - 0xCF) * pulse);
-        int cb = 0xFF;
-        int coreBlue = (coreA << 24) | (cr << 16) | (cg << 8) | cb;
-        int ringColor = (ringA << 24) | ((pulse >= 0.5 ? coreBlue : midBlue) & 0x00FFFFFF);
-
-        // Count merged exposed edge segments first so core outline & pulsing beacon are never starved
-        int edgeCount = 0;
-        for (int y = 0; y < hh; y++) {
-            int row = y * w;
-            int x = 0;
-            while (x < w) {
-                if (mask[row + x] != 0 && (y == 0 || mask[row - w + x] == 0)) {
-                    while (x + 1 < w && mask[row + x + 1] != 0 && (y == 0 || mask[row - w + x + 1] == 0)) {
-                        x++;
-                    }
-                    edgeCount++;
-                }
-                x++;
-            }
-            x = 0;
-            while (x < w) {
-                if (mask[row + x] != 0 && (y == hh - 1 || mask[row + w + x] == 0)) {
-                    while (x + 1 < w && mask[row + x + 1] != 0 && (y == hh - 1 || mask[row + w + x + 1] == 0)) {
-                        x++;
-                    }
-                    edgeCount++;
-                }
-                x++;
-            }
-        }
-        for (int x = 0; x < w; x++) {
-            int y = 0;
-            while (y < hh) {
-                int idx = y * w + x;
-                if (mask[idx] != 0 && (x == 0 || mask[idx - 1] == 0)) {
-                    while (y + 1 < hh && mask[(y + 1) * w + x] != 0 && (x == 0 || mask[(y + 1) * w + x - 1] == 0)) {
-                        y++;
-                    }
-                    edgeCount++;
-                }
-                y++;
-            }
-            y = 0;
-            while (y < hh) {
-                int idx = y * w + x;
-                if (mask[idx] != 0 && (x == w - 1 || mask[idx + 1] == 0)) {
-                    while (y + 1 < hh && mask[(y + 1) * w + x] != 0 && (x == w - 1 || mask[(y + 1) * w + x + 1] == 0)) {
-                        y++;
-                    }
-                    edgeCount++;
-                }
-                y++;
-            }
-        }
-
-        // Allocate/reuse an overflow buffer in System.getProperties() whenever edgeCount * 4 exceeds
-        // the static GLOW_RECT_DATA size so EVERY remaining square always renders all 4 passes
-        // (outerBlue, midBlue, coreBlue, and pulsing outer beacon) with zero cap and zero schema changes.
-        int neededRects = edgeCount * 4;
-        if (neededRects <= 0) {
-            return 0;
-        }
-        int neededInts = neededRects * 5;
-        int[] buf;
-        if (neededInts <= GLOW_RECT_DATA.length) {
-            buf = GLOW_RECT_DATA;
-            System.getProperties().remove("sao.qol.glowActive");
-        } else {
-            Object cached = System.getProperties().get("sao.qol.glowBuf");
-            if (cached instanceof int[] arr && arr.length >= neededInts) {
-                buf = arr;
-            } else {
-                int allocInts = Math.max(neededInts, 65536 * 5);
-                buf = new int[allocInts];
-                System.getProperties().put("sao.qol.glowBuf", buf);
-            }
-            System.getProperties().put("sao.qol.glowActive", buf);
-        }
-        int cap = buf.length / 5;
-
+        int t = cellPx >= 14.0 ? 2 : 1;
+        int lineColor = 0xFF36CFFF;
+        int maxRects = metaBase / 5;
         int n = 0;
 
-        // Pass 0: outerBlue [0..outerT], Pass 1: midBlue [0..midT], Pass 2: coreBlue [0..coreT],
-        // Pass 3: pulsing outer beacon ring [bOff..bOff+1] around ALL remaining squares/clusters.
-        for (int pass = 0; pass < 4; pass++) {
-            int d0 = pass == 3 ? bOff : 0;
-            int d1 = pass == 0 ? outerT : (pass == 1 ? midT : (pass == 2 ? coreT : (bOff + 1)));
-            int color = pass == 0 ? outerBlue : (pass == 1 ? midBlue : (pass == 2 ? coreBlue : ringColor));
-
-            // Merged horizontal exposed edges (top & bottom)
-            for (int y = 0; y < hh; y++) {
-                int row = y * w;
-                // Top edges
-                int x = 0;
-                while (x < w) {
-                    if (mask[row + x] != 0 && (y == 0 || mask[row - w + x] == 0)) {
-                        int xStart = x;
-                        while (x + 1 < w && mask[row + x + 1] != 0 && (y == 0 || mask[row - w + x + 1] == 0)) {
-                            x++;
-                        }
-                        int sx0 = ix0 + (xStart * drawW) / w;
-                        int sx1 = Math.max(sx0 + 1, ix0 + ((x + 1) * drawW) / w);
-                        int sy = iy0 + (y * drawH) / hh;
-                        boolean leftOpen = xStart == 0
-                                || (mask[row + xStart - 1] == 0 && (y == 0 || mask[row - w + xStart - 1] == 0));
-                        boolean rightOpen = x == w - 1
-                                || (mask[row + x + 1] == 0 && (y == 0 || mask[row - w + x + 1] == 0));
-                        int rx0 = leftOpen ? (sx0 - d1) : Math.min(sx1, sx0 + d0);
-                        int rx1 = rightOpen ? (sx1 + d1) : Math.max(rx0, sx1 - d0);
-                        if (rx1 > rx0 && sy - d0 > sy - d1 && n < cap) {
-                            int off = n * 5;
-                            buf[off] = rx0;
-                            buf[off + 1] = sy - d1;
-                            buf[off + 2] = rx1;
-                            buf[off + 3] = sy - d0;
-                            buf[off + 4] = color;
-                            n++;
-                        }
+        // Single-pass merged horizontal exposed silhouette edges (top & bottom)
+        for (int y = yVis0; y <= yVis1; y++) {
+            int row = y * w;
+            // Top edges
+            int x = xVis0;
+            while (x <= xVis1) {
+                if (mask[row + x] != 0 && (y == 0 || mask[row - w + x] == 0)) {
+                    int xStart = x;
+                    while (x + 1 <= xVis1 && mask[row + x + 1] != 0 && (y == 0 || mask[row - w + x + 1] == 0)) {
+                        x++;
                     }
-                    x++;
-                }
-                // Bottom edges
-                x = 0;
-                while (x < w) {
-                    if (mask[row + x] != 0 && (y == hh - 1 || mask[row + w + x] == 0)) {
-                        int xStart = x;
-                        while (x + 1 < w && mask[row + x + 1] != 0 && (y == hh - 1 || mask[row + w + x + 1] == 0)) {
-                            x++;
-                        }
-                        int sx0 = ix0 + (xStart * drawW) / w;
-                        int sx1 = Math.max(sx0 + 1, ix0 + ((x + 1) * drawW) / w);
-                        int sy = Math.max(iy0 + (y * drawH) / hh + 1, iy0 + ((y + 1) * drawH) / hh);
-                        boolean leftOpen = xStart == 0
-                                || (mask[row + xStart - 1] == 0 && (y == hh - 1 || mask[row + w + xStart - 1] == 0));
-                        boolean rightOpen = x == w - 1
-                                || (mask[row + x + 1] == 0 && (y == hh - 1 || mask[row + w + x + 1] == 0));
-                        int rx0 = leftOpen ? (sx0 - d1) : Math.min(sx1, sx0 + d0);
-                        int rx1 = rightOpen ? (sx1 + d1) : Math.max(rx0, sx1 - d0);
-                        if (rx1 > rx0 && sy + d1 > sy + d0 && n < cap) {
-                            int off = n * 5;
-                            buf[off] = rx0;
-                            buf[off + 1] = sy + d0;
-                            buf[off + 2] = rx1;
-                            buf[off + 3] = sy + d1;
-                            buf[off + 4] = color;
-                            n++;
-                        }
+                    int sx0 = ix0 + (xStart * drawW) / w;
+                    int sx1 = Math.max(sx0 + 1, ix0 + ((x + 1) * drawW) / w);
+                    int sy = iy0 + (y * drawH) / hh;
+                    boolean leftOpen = xStart == 0
+                            || (mask[row + xStart - 1] == 0 && (y == 0 || mask[row - w + xStart - 1] == 0));
+                    boolean rightOpen = x == w - 1
+                            || (mask[row + x + 1] == 0 && (y == 0 || mask[row - w + x + 1] == 0));
+                    int rx0 = leftOpen ? sx0 - t : sx0;
+                    int rx1 = rightOpen ? sx1 + t : sx1;
+                    if (rx1 > rx0 && n < maxRects) {
+                        int off = n * 5;
+                        buf[off] = rx0;
+                        buf[off + 1] = sy - t;
+                        buf[off + 2] = rx1;
+                        buf[off + 3] = sy;
+                        buf[off + 4] = lineColor;
+                        n++;
                     }
-                    x++;
                 }
+                x++;
             }
-
-            // Merged vertical exposed edges (left & right), exact corner partitioning with zero overlap
-            for (int x = 0; x < w; x++) {
-                // Left edges
-                int y = 0;
-                while (y < hh) {
-                    int idx = y * w + x;
-                    if (mask[idx] != 0 && (x == 0 || mask[idx - 1] == 0)) {
-                        int yStart = y;
-                        while (y + 1 < hh && mask[(y + 1) * w + x] != 0 && (x == 0 || mask[(y + 1) * w + x - 1] == 0)) {
-                            y++;
-                        }
-                        int sy0 = iy0 + (yStart * drawH) / hh;
-                        int sy1 = Math.max(sy0 + 1, iy0 + ((y + 1) * drawH) / hh);
-                        int sx = ix0 + (x * drawW) / w;
-                        boolean topConcave = x > 0 && yStart > 0 && mask[(yStart - 1) * w + x - 1] != 0;
-                        boolean botConcave = x > 0 && y < hh - 1 && mask[(y + 1) * w + x - 1] != 0;
-                        int ry0 = topConcave ? Math.min(sy1, sy0 + d1) : (sy0 - d0);
-                        int ry1 = botConcave ? Math.max(ry0, sy1 - d1) : (sy1 + d0);
-                        if (ry1 > ry0 && sx - d0 > sx - d1 && n < cap) {
-                            int off = n * 5;
-                            buf[off] = sx - d1;
-                            buf[off + 1] = ry0;
-                            buf[off + 2] = sx - d0;
-                            buf[off + 3] = ry1;
-                            buf[off + 4] = color;
-                            n++;
-                        }
+            // Bottom edges
+            x = xVis0;
+            while (x <= xVis1) {
+                if (mask[row + x] != 0 && (y == hh - 1 || mask[row + w + x] == 0)) {
+                    int xStart = x;
+                    while (x + 1 <= xVis1 && mask[row + x + 1] != 0 && (y == hh - 1 || mask[row + w + x + 1] == 0)) {
+                        x++;
                     }
-                    y++;
-                }
-                // Right edges
-                y = 0;
-                while (y < hh) {
-                    int idx = y * w + x;
-                    if (mask[idx] != 0 && (x == w - 1 || mask[idx + 1] == 0)) {
-                        int yStart = y;
-                        while (y + 1 < hh && mask[(y + 1) * w + x] != 0 && (x == w - 1 || mask[(y + 1) * w + x + 1] == 0)) {
-                            y++;
-                        }
-                        int sy0 = iy0 + (yStart * drawH) / hh;
-                        int sy1 = Math.max(sy0 + 1, iy0 + ((y + 1) * drawH) / hh);
-                        int sx = Math.max(ix0 + (x * drawW) / w + 1, ix0 + ((x + 1) * drawW) / w);
-                        boolean topConcave = x < w - 1 && yStart > 0 && mask[(yStart - 1) * w + x + 1] != 0;
-                        boolean botConcave = x < w - 1 && y < hh - 1 && mask[(y + 1) * w + x + 1] != 0;
-                        int ry0 = topConcave ? Math.min(sy1, sy0 + d1) : (sy0 - d0);
-                        int ry1 = botConcave ? Math.max(ry0, sy1 - d1) : (sy1 + d0);
-                        if (ry1 > ry0 && sx + d1 > sx + d0 && n < cap) {
-                            int off = n * 5;
-                            buf[off] = sx + d0;
-                            buf[off + 1] = ry0;
-                            buf[off + 2] = sx + d1;
-                            buf[off + 3] = ry1;
-                            buf[off + 4] = color;
-                            n++;
-                        }
+                    int sx0 = ix0 + (xStart * drawW) / w;
+                    int sx1 = Math.max(sx0 + 1, ix0 + ((x + 1) * drawW) / w);
+                    int sy = Math.max(iy0 + (y * drawH) / hh + 1, iy0 + ((y + 1) * drawH) / hh);
+                    boolean leftOpen = xStart == 0
+                            || (mask[row + xStart - 1] == 0 && (y == hh - 1 || mask[row + w + xStart - 1] == 0));
+                    boolean rightOpen = x == w - 1
+                            || (mask[row + x + 1] == 0 && (y == hh - 1 || mask[row + w + x + 1] == 0));
+                    int rx0 = leftOpen ? sx0 - t : sx0;
+                    int rx1 = rightOpen ? sx1 + t : sx1;
+                    if (rx1 > rx0 && n < maxRects) {
+                        int off = n * 5;
+                        buf[off] = rx0;
+                        buf[off + 1] = sy;
+                        buf[off + 2] = rx1;
+                        buf[off + 3] = sy + t;
+                        buf[off + 4] = lineColor;
+                        n++;
                     }
-                    y++;
                 }
+                x++;
             }
         }
 
+        // Single-pass merged vertical exposed silhouette edges (left & right), trimmed at concave corners
+        for (int x = xVis0; x <= xVis1; x++) {
+            // Left edges
+            int y = yVis0;
+            while (y <= yVis1) {
+                int idx = y * w + x;
+                if (mask[idx] != 0 && (x == 0 || mask[idx - 1] == 0)) {
+                    int yStart = y;
+                    while (y + 1 <= yVis1 && mask[(y + 1) * w + x] != 0 && (x == 0 || mask[(y + 1) * w + x - 1] == 0)) {
+                        y++;
+                    }
+                    int sy0 = iy0 + (yStart * drawH) / hh;
+                    int sy1 = Math.max(sy0 + 1, iy0 + ((y + 1) * drawH) / hh);
+                    int sx = ix0 + (x * drawW) / w;
+                    if (x > 0 && yStart > 0 && mask[(yStart - 1) * w + x - 1] != 0) {
+                        sy0 = Math.min(sy1, sy0 + t);
+                    }
+                    if (x > 0 && y < hh - 1 && mask[(y + 1) * w + x - 1] != 0) {
+                        sy1 = Math.max(sy0, sy1 - t);
+                    }
+                    if (sy1 > sy0 && n < maxRects) {
+                        int off = n * 5;
+                        buf[off] = sx - t;
+                        buf[off + 1] = sy0;
+                        buf[off + 2] = sx;
+                        buf[off + 3] = sy1;
+                        buf[off + 4] = lineColor;
+                        n++;
+                    }
+                }
+                y++;
+            }
+            // Right edges
+            y = yVis0;
+            while (y <= yVis1) {
+                int idx = y * w + x;
+                if (mask[idx] != 0 && (x == w - 1 || mask[idx + 1] == 0)) {
+                    int yStart = y;
+                    while (y + 1 <= yVis1 && mask[(y + 1) * w + x] != 0 && (x == w - 1 || mask[(y + 1) * w + x + 1] == 0)) {
+                        y++;
+                    }
+                    int sy0 = iy0 + (yStart * drawH) / hh;
+                    int sy1 = Math.max(sy0 + 1, iy0 + ((y + 1) * drawH) / hh);
+                    int sx = Math.max(ix0 + (x * drawW) / w + 1, ix0 + ((x + 1) * drawW) / w);
+                    if (x < w - 1 && yStart > 0 && mask[(yStart - 1) * w + x + 1] != 0) {
+                        sy0 = Math.min(sy1, sy0 + t);
+                    }
+                    if (x < w - 1 && y < hh - 1 && mask[(y + 1) * w + x + 1] != 0) {
+                        sy1 = Math.max(sy0, sy1 - t);
+                    }
+                    if (sy1 > sy0 && n < maxRects) {
+                        int off = n * 5;
+                        buf[off] = sx;
+                        buf[off + 1] = sy0;
+                        buf[off + 2] = sx + t;
+                        buf[off + 3] = sy1;
+                        buf[off + 4] = lineColor;
+                        n++;
+                    }
+                }
+                y++;
+            }
+        }
+
+        buf[metaBase] = 0x53414F47;
+        buf[metaBase + 1] = curVer;
+        buf[metaBase + 2] = ix0;
+        buf[metaBase + 3] = iy0;
+        buf[metaBase + 4] = drawW;
+        buf[metaBase + 5] = drawH;
+        buf[metaBase + 6] = n;
         return n;
     }
 
